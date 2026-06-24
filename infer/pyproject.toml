@@ -1,0 +1,22 @@
+[project]
+name = "attn-viz-infer"
+version = "0.1.0"
+description = "GPT-2 introspection service for attn-viz"
+# torch has no wheels for 3.14 yet — pin to a supported range.
+requires-python = ">=3.10,<3.14"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+# tests live in tests/ but import the top-level modules (introspect, app);
+# put the package root on sys.path so plain `pytest` collects them.
+pythonpath = ["."]

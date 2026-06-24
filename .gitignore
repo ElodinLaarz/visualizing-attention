@@ -1,0 +1,23 @@
+# Go
+/server/server
+/server/server.exe
+*.exe
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# env / secrets
+.env
+.logs/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+.claude/

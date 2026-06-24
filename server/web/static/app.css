@@ -1,0 +1,1925 @@
+/* ============================================================================
+   attn-viz — design system
+   Dark, glassy, "Awwwards"-leaning. Brand violet (--acc) with a depth-coded hue
+   ramp on the architecture rail. Motion is short and eased; everything respects
+   prefers-reduced-motion. Functional selectors (heat/arc/qkv/tooltip) are kept
+   intact — only re-skinned.
+   ========================================================================== */
+:root {
+  --bg: #0b0d13;
+  --bg-2: #0e111a;
+  --card: #151926;
+  --card-2: #1b2030;
+  --card-hi: #353d51; /* raised / selected surface top — lighter than any resting card */
+  --line: #272d3d;
+  --line-soft: rgba(255, 255, 255, 0.06);
+  --fg: #e9ebf3;
+  --fg-dim: #c3c8d6;
+  --mut: #99a0b2;
+  --acc: #7f77dd;
+  --acc-2: #9b8cff; /* lighter violet for gradients + highlights */
+  --acc-ink: #b9b2ff;
+  --teal: #2bbd8b;
+  --coral: #e0875f;
+  --pred: #e6b450; /* next-token prediction highlight (gold) */
+  --warn: #d85a30;
+  --ring: rgba(155, 140, 255, 0.6); /* periwinkle selection ring (cf. reference) */
+  --radius: 14px;
+  --radius-sm: 10px;
+  --shadow-card: 0 18px 40px -22px rgba(0, 0, 0, 0.85);
+  --ease: cubic-bezier(0.22, 0.7, 0.25, 1);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  color: var(--fg);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background:
+    radial-gradient(1100px 620px at 12% -8%, rgba(127, 119, 221, 0.2), transparent 60%),
+    radial-gradient(900px 520px at 100% 4%, rgba(43, 189, 139, 0.09), transparent 55%),
+    radial-gradient(700px 700px at 88% 100%, rgba(224, 135, 95, 0.07), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.wrap {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 48px 22px 80px;
+}
+
+/* --- masthead --- */
+h1 {
+  margin: 0 0 6px;
+  font-size: clamp(30px, 5vw, 42px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.02;
+  background: linear-gradient(92deg, #ffffff 8%, var(--acc-ink) 60%, #cfb8ff 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.sub {
+  color: var(--mut);
+  max-width: 70ch;
+  margin: 0 0 26px;
+  font-size: 15px;
+}
+
+.sub strong {
+  color: var(--fg-dim);
+  font-weight: 600;
+}
+
+/* --- form --- */
+textarea {
+  width: 100%;
+  background: rgba(17, 20, 30, 0.7);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 13px 14px;
+  font: inherit;
+  resize: vertical;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), background 0.2s;
+}
+
+textarea::placeholder {
+  color: #828aa0;
+}
+
+textarea:focus {
+  outline: none;
+  border-color: var(--acc);
+  background: rgba(20, 24, 36, 0.9);
+  box-shadow: 0 0 0 3px rgba(127, 119, 221, 0.22);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+button {
+  position: relative;
+  background: linear-gradient(180deg, var(--acc-2), var(--acc));
+  color: #fff;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 10px 22px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 8px 20px -8px rgba(127, 119, 221, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transition: transform 0.18s var(--ease), box-shadow 0.22s var(--ease), filter 0.2s;
+}
+
+button:hover {
+  transform: translateY(-1px);
+  filter: saturate(1.08) brightness(1.04);
+  box-shadow: 0 12px 26px -8px rgba(127, 119, 221, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+button:active {
+  transform: translateY(0);
+}
+
+button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(155, 140, 255, 0.55);
+}
+
+.htmx-indicator {
+  opacity: 0;
+  color: var(--mut);
+  font-size: 13px;
+  transition: opacity 0.2s;
+}
+
+.htmx-request .htmx-indicator {
+  opacity: 1;
+}
+
+/* --- cards --- */
+.card {
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 120px),
+    var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 20px;
+  margin-top: 22px;
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+h2 {
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin: 18px 0 8px;
+}
+
+h2:first-child {
+  margin-top: 0;
+}
+
+h2 small,
+h3 small {
+  color: var(--mut);
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+/* --- tokens --- */
+.tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tok {
+  background: linear-gradient(180deg, #2a3040, #222736);
+  border: 1px solid #353c4e;
+  border-radius: 7px;
+  padding: 3px 9px;
+  font-family: ui-monospace, "SF Mono", monospace;
+  font-size: 13px;
+  white-space: pre;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.meta {
+  color: var(--mut);
+  font-size: 13px;
+  margin: 12px 0 0;
+}
+
+/* --- next-token top-k --- */
+.topk {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+}
+
+.topk-hint {
+  margin: 6px 0 0;
+}
+
+.topk li {
+  margin: 4px 0;
+}
+
+/* The whole prediction row is a button: click to append the token to the prompt. */
+.cand-add {
+  display: grid;
+  grid-template-columns: 120px 1fr 56px 18px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
+}
+
+.cand-add:hover,
+.cand-add:focus-visible {
+  background: rgba(127, 119, 221, 0.1);
+  border-color: rgba(127, 119, 221, 0.35);
+  outline: none;
+}
+
+.cand-add:active {
+  transform: translateY(1px);
+}
+
+/* "+" affordance: reserved column so rows never reflow; revealed on hover/focus. */
+.add-cue {
+  color: var(--acc-ink);
+  font-weight: 600;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.cand-add:hover .add-cue,
+.cand-add:focus-visible .add-cue {
+  opacity: 1;
+}
+
+.cand {
+  font-family: ui-monospace, monospace;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.bar {
+  display: block;
+  height: 15px;
+  background: linear-gradient(90deg, var(--acc), var(--acc-2));
+  border-radius: 6px;
+  min-width: 2px;
+  box-shadow: 0 0 12px -2px rgba(127, 119, 221, 0.6);
+}
+
+.p {
+  color: var(--mut);
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.error {
+  color: #ffb59a;
+  background: linear-gradient(180deg, rgba(216, 90, 48, 0.16), rgba(216, 90, 48, 0.06));
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  margin-top: 18px;
+}
+
+.warn {
+  color: var(--warn);
+  font-size: 12px;
+}
+
+[x-cloak] {
+  display: none !important;
+}
+
+.muted {
+  color: var(--mut);
+}
+
+/* ============================================================================
+   Attention panel layout: sticky architecture rail + scrolling viz
+   ========================================================================== */
+.attn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.attn-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.attn-layout > .arch {
+  flex: 0 0 304px;
+  position: sticky;
+  top: 18px;
+  align-self: flex-start;
+  padding: 12px 6px 12px 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+
+.attn-layout > #attn-panel {
+  flex: 1 1 auto;
+  min-width: 0; /* let the SVG shrink to the column instead of overflowing the row */
+  /* Reserve vertical space so the first /attn load (and every layer/head reload)
+     doesn't collapse the page then re-expand. */
+  min-height: 660px;
+}
+
+@media (max-width: 820px) {
+  .attn-layout {
+    flex-direction: column;
+  }
+
+  .attn-layout > .arch {
+    position: static;
+    flex-basis: auto;
+    width: 100%;
+  }
+
+  .attn-layout > #attn-panel {
+    min-height: 0;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   Architecture "you are here" rail — decoder block + MHA + SDPA sub-blocks.
+   The selected layer/head stay clickable, while scroll position highlights the
+   paper-level sub-block that corresponds to the section in view.
+   -------------------------------------------------------------------------- */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.arch h3 {
+  margin: 0 8px 8px 2px;
+}
+
+.arch-shell {
+  max-height: calc(100vh - 86px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 8px 10px 2px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.arch-shell::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.arch-flow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  font: 10.5px ui-monospace, monospace;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--mut);
+}
+
+.arch-flow-top {
+  margin-top: 2px;
+}
+
+.arch-flow-bot {
+  margin: 6px 0 2px;
+}
+
+.arch-view {
+  color: var(--fg-dim);
+}
+
+.arch-link {
+  width: 1px;
+  height: 8px;
+  margin: 0 auto;
+  background: linear-gradient(to bottom, rgba(195, 200, 214, 0.16), rgba(195, 200, 214, 0.42));
+}
+
+.arch-node,
+.sdpa-op,
+.arch-linears span,
+.arch-cache-note,
+.sdpa-detail {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(180deg, #202637, #171c29);
+  color: var(--fg-dim);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition:
+    border-color 0.18s var(--ease),
+    background 0.18s var(--ease),
+    color 0.18s var(--ease),
+    box-shadow 0.2s var(--ease),
+    transform 0.2s var(--ease);
+}
+
+.arch-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  width: 100%;
+  padding: 9px 10px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.arch-node-slim {
+  min-height: 30px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.arch-node.active,
+.sdpa-op.active,
+.arch-linears span.active,
+.arch-cache-note.active,
+.sdpa-detail.active {
+  background: linear-gradient(180deg, #3a4155 0%, #2a3347 52%, #20283a 100%);
+  border-color: var(--ring);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px rgba(155, 140, 255, 0.68), 0 12px 26px -14px rgba(127, 119, 221, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -12px 22px -14px rgba(0, 0, 0, 0.55);
+}
+
+.arch-stack-label {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 7px;
+  color: var(--mut);
+  font: 10.5px ui-monospace, monospace;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.arch-layers-seq {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.arch-layer-block {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0)),
+    rgba(18, 22, 32, 0.82);
+  transition:
+    border-color 0.2s var(--ease),
+    box-shadow 0.22s var(--ease),
+    background 0.22s var(--ease);
+}
+
+.arch-layer-block.active {
+  border-color: hsl(var(--h, 175) 72% 56%);
+  box-shadow: 0 0 0 1px hsla(var(--h, 175), 76%, 55%, 0.52), 0 10px 24px -18px hsla(var(--h, 175), 85%, 58%, 0.9);
+}
+
+.arch-layer-block.open {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0)),
+    rgba(21, 25, 38, 0.95);
+}
+
+.arch-layer-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--mut);
+  box-shadow: none;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    color 0.16s var(--ease),
+    background 0.16s var(--ease);
+}
+
+.arch-layer-summary:hover {
+  transform: none;
+  filter: none;
+  color: var(--fg);
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: none;
+}
+
+.arch-layer-summary:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(155, 140, 255, 0.55);
+}
+
+.arch-layer-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.arch-layer-dot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 34% 30%, hsl(var(--h, 250) 85% 74%), hsl(var(--h, 250) 62% 50%) 72%);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.04), 0 2px 5px rgba(0, 0, 0, 0.45);
+}
+
+.arch-layer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--fg-dim);
+}
+
+.arch-layer-block.active .arch-layer-name {
+  color: var(--fg);
+}
+
+.arch-layer-badge {
+  margin-left: auto;
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mut);
+  font: 10px ui-monospace, monospace;
+}
+
+.arch-layer-block.active .arch-layer-badge {
+  color: var(--pred);
+}
+
+.arch-layer-chevron {
+  flex: 0 0 auto;
+  width: 17px;
+  color: var(--acc-ink);
+  text-align: center;
+  font: 14px ui-monospace, monospace;
+}
+
+.arch-layer-body {
+  display: none;
+  padding: 0 10px 12px;
+}
+
+.arch-layer-block.open .arch-layer-body {
+  display: block;
+}
+
+.arch-detail-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  color: var(--mut);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.arch-detail-title span,
+.arch-head-card b {
+  color: var(--fg);
+  font: 600 11px ui-monospace, monospace;
+}
+
+.arch-mha-node {
+  display: block;
+  padding: 10px;
+}
+
+.arch-mha-node > span {
+  display: block;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.arch-heads {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.arch-head-chip {
+  background: linear-gradient(180deg, #232a3b, #181d2b);
+  color: var(--mut);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 0;
+  box-shadow: none;
+  font: 11px ui-monospace, monospace;
+  transition:
+    transform 0.15s var(--ease),
+    border-color 0.16s,
+    color 0.16s,
+    box-shadow 0.18s,
+    background 0.18s;
+}
+
+.arch-head-chip {
+  min-height: 23px;
+}
+
+.arch-head-chip:hover {
+  transform: translateY(-1px);
+  filter: none;
+  color: var(--fg);
+  border-color: #42506b;
+}
+
+.arch-head-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(155, 140, 255, 0.34);
+}
+
+.arch-head-chip.active {
+  color: #10131c;
+  border-color: var(--pred);
+  background: linear-gradient(180deg, #f0cc77, var(--pred));
+  box-shadow: 0 0 0 1px rgba(230, 180, 80, 0.58), 0 8px 18px -12px rgba(230, 180, 80, 0.85);
+}
+
+.arch-detail {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.arch-head-stack {
+  position: relative;
+  height: 54px;
+  margin: 4px 8px 8px;
+}
+
+.arch-head-shadow,
+.arch-head-card {
+  position: absolute;
+  inset: 0;
+  border: 1px solid #3c4358;
+  border-radius: 8px;
+}
+
+.arch-head-shadow {
+  background: #252b3a;
+  opacity: 0.65;
+}
+
+.arch-head-shadow.shadow-a {
+  transform: translate(6px, -5px);
+}
+
+.arch-head-shadow.shadow-b {
+  transform: translate(12px, -10px);
+  opacity: 0.42;
+}
+
+.arch-head-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  background: linear-gradient(180deg, #2b3246, #1b2131);
+  color: var(--fg-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  box-shadow: 0 10px 22px -16px rgba(0, 0, 0, 0.9);
+}
+
+.arch-head-stack.active .arch-head-card {
+  border-color: var(--pred);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px rgba(230, 180, 80, 0.58), 0 12px 28px -16px rgba(230, 180, 80, 0.7);
+}
+
+.arch-linears,
+.arch-qkv-labels,
+.sdpa-inputs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.arch-linears span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 27px;
+  font: 10.5px ui-monospace, monospace;
+}
+
+.arch-qkv-labels,
+.sdpa-inputs {
+  margin: 5px 2px 8px;
+  color: var(--mut);
+  font: 11px ui-monospace, monospace;
+  text-align: center;
+}
+
+.sdpa-detail {
+  padding: 10px;
+  border: 1px solid #31394d;
+  border-radius: 10px;
+  background: rgba(14, 17, 26, 0.68);
+}
+
+.sdpa-title {
+  margin-bottom: 7px;
+  color: var(--mut);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.sdpa-op {
+  min-height: 28px;
+  margin-top: 5px;
+  padding: 5px 8px;
+  text-align: center;
+  font: 11px ui-monospace, monospace;
+}
+
+.sdpa-op sub,
+.sdpa-op sup {
+  line-height: 0;
+}
+
+.arch-cache-note {
+  margin-top: 8px;
+  min-height: 26px;
+  padding: 5px 8px;
+  text-align: center;
+  color: var(--mut);
+  font: 11px ui-monospace, monospace;
+}
+
+.arch-view[data-stage="attention"] .sdpa-detail,
+.arch-view[data-stage="qkv"] .sdpa-detail,
+.arch-view[data-stage="embed"] .sdpa-detail,
+.arch-view[data-stage="cache"] .sdpa-detail {
+  border-color: rgba(155, 140, 255, 0.55);
+}
+
+.arch-view[data-stage="heads"] .arch-mha-node,
+.arch-view[data-stage="attention"] .arch-head-stack,
+.arch-view[data-stage="qkv"] .arch-head-stack,
+.arch-view[data-stage="embed"] .arch-head-stack,
+.arch-view[data-stage="cache"] .arch-head-stack {
+  transform: translateY(-1px);
+}
+
+@media (max-width: 820px) {
+  .arch-shell {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   Smooth layer/head change with NO blank frame.
+   The new matrix paints at full opacity immediately; an OPAQUE snapshot of the
+   old one (#matrix-ghost, built in index.html) sits on top and fades away to
+   reveal it. There's always a full-strength image on screen, so it never thins.
+   -------------------------------------------------------------------------- */
+#matrix-ghost {
+  position: fixed;
+  z-index: 5;
+  pointer-events: none;
+  display: none;
+  opacity: 0;
+  background: var(--card); /* opaque, so the old image lifts cleanly off the new */
+  transition: opacity 0.3s ease-out;
+}
+
+#matrix-ghost.show {
+  display: block;
+  opacity: 1;
+}
+
+#matrix-ghost svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* --- heat/arc toggle --- */
+.toggle {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.toggle button {
+  background: transparent;
+  color: var(--mut);
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.toggle button:hover {
+  transform: none;
+  filter: none;
+  color: var(--fg);
+}
+
+.toggle button.active {
+  background: linear-gradient(180deg, var(--acc-2), var(--acc));
+  color: #fff;
+  box-shadow: 0 6px 16px -8px rgba(127, 119, 221, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 6px;
+  font-size: 13px;
+  color: var(--mut);
+}
+
+.slider span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.slider input[type="range"] {
+  flex: 1;
+  accent-color: var(--acc);
+}
+
+svg.heat,
+svg.arc {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 520px;
+}
+
+svg.heat .axt {
+  font: 10px ui-monospace, monospace;
+  fill: var(--mut);
+  text-anchor: start;
+}
+
+svg.heat .axl {
+  font: 10px ui-monospace, monospace;
+  fill: var(--mut);
+  text-anchor: end;
+  dominant-baseline: middle;
+}
+
+svg.heat rect {
+  shape-rendering: crispEdges;
+}
+
+svg.arc .edge {
+  fill: none;
+  stroke: var(--acc);
+  stroke-width: 1.5;
+  transition: opacity 0.12s ease; /* smooth the hover-to-isolate dim instead of snapping */
+}
+
+svg.arc .dot {
+  fill: var(--mut);
+}
+
+svg.arc .atk {
+  font: 10px ui-monospace, monospace;
+  fill: var(--mut);
+  text-anchor: start;
+}
+
+.cap {
+  color: var(--mut);
+  font-size: 12px;
+  margin: 10px 0 0;
+  line-height: 1.5;
+}
+
+h3 {
+  font-size: 14px;
+  margin: 20px 0 8px;
+}
+
+/* --- per-head thumbnails --- */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 9px;
+}
+
+.thumb {
+  background: linear-gradient(180deg, #222838, #191e2b);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 7px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  box-shadow: none;
+  transition: transform 0.16s var(--ease), border-color 0.16s, box-shadow 0.2s;
+}
+
+.thumb:hover {
+  transform: translateY(-2px);
+  border-color: #3b455e;
+  box-shadow: 0 10px 20px -12px rgba(0, 0, 0, 0.9);
+  filter: none;
+}
+
+.thumb svg {
+  width: 100%;
+  height: auto;
+  background: #0f131c;
+  border-radius: 5px;
+}
+
+.thumb span {
+  font: 11px ui-monospace, monospace;
+  color: var(--mut);
+}
+
+.thumb.sel {
+  border-color: var(--acc);
+  box-shadow: 0 0 0 1px var(--acc), 0 10px 22px -12px rgba(127, 119, 221, 0.7);
+}
+
+.thumb.sel span {
+  color: var(--fg);
+}
+
+/* ============================================================================
+   Phase 2 — Q/K/V mechanism panel
+   ========================================================================== */
+/* flow-root so the .mechanism / .qkv-loading top margin stays INSIDE the reserved
+   min-height box (margin-collapse would otherwise push it out and undershoot). */
+#qkv-panel {
+  display: flow-root;
+}
+
+.qkv-loading {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.mechanism {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 18px;
+}
+
+.qkv-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.qkv-head h3 {
+  margin-top: 0;
+}
+
+/* Fixed height (not just max): the panel's only n-dependent part becomes the
+   per-token score table, so the reserved min-height (attn.go QkvMinH) tracks it
+   exactly and the panel never grows after its lazy load — no page jump, even at
+   the 48-token cap where the query chips would otherwise wrap into a tall stack. */
+.query-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 7px;
+  height: 66px;
+  overflow-y: auto;
+  margin: 12px 0 16px;
+  scrollbar-width: thin;
+  scrollbar-color: #2f3850 transparent;
+}
+
+.qtoken {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  background: linear-gradient(180deg, #222838, #191e2b);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  padding: 5px 9px;
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 500;
+  transition: transform 0.16s var(--ease), border-color 0.16s, box-shadow 0.2s;
+}
+
+.qtoken:hover {
+  transform: translateY(-1px);
+  filter: none;
+  border-color: #3b455e;
+}
+
+.qtoken span {
+  color: var(--mut);
+  font: 11px ui-monospace, monospace;
+}
+
+.qtoken b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font: 12px ui-monospace, monospace;
+}
+
+.qtoken.sel {
+  border-color: var(--pred);
+  box-shadow: 0 0 0 1px var(--pred), 0 8px 18px -12px rgba(230, 180, 80, 0.7);
+}
+
+.proj-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 10px;
+  font-size: 11px;
+  color: var(--mut);
+}
+
+.proj-legend .pl-end {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mirrors projFill: orange (−) → neutral grid color at 0 → purple (+). */
+.proj-legend .pl-bar {
+  width: 130px;
+  height: 11px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: linear-gradient(
+    to right,
+    rgba(216, 90, 48, 0.95) 0%,
+    rgba(216, 90, 48, 0.12) 46%,
+    #11141c 50%,
+    rgba(127, 119, 221, 0.12) 54%,
+    rgba(127, 119, 221, 0.95) 100%
+  );
+}
+
+.proj-legend .pl-note {
+  margin-left: 2px;
+}
+
+.proj-legend b.neg {
+  color: rgb(216, 90, 48);
+  font-weight: 600;
+}
+
+.proj-legend b.pos {
+  color: rgb(127, 119, 221);
+  font-weight: 600;
+}
+
+.proj-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.proj {
+  min-width: 0;
+}
+
+.proj-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.proj-title strong {
+  font: 12px ui-monospace, monospace;
+}
+
+.proj-title small {
+  color: var(--mut);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-grid {
+  display: grid;
+  height: 112px;
+  background: #0f131c;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.proj-grid span {
+  min-width: 0;
+  min-height: 0;
+}
+
+.qtable-wrap {
+  overflow-x: auto;
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.qtable {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.qtable th,
+.qtable td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.qtable th {
+  color: var(--mut);
+  font-weight: 500;
+  background: #141824;
+}
+
+/* sortable headers: click/Enter to sort; ⇅ hint, ▲/▼ when active */
+.qtable th[data-col] {
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s;
+}
+
+.qtable th[data-col]:hover {
+  color: var(--fg);
+}
+
+.qtable th[data-col]:focus-visible {
+  outline: none;
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+
+.qtable th[data-col]::after {
+  content: "⇅";
+  margin-left: 5px;
+  font-size: 10px;
+  opacity: 0.3;
+}
+
+.qtable th.sort-asc::after {
+  content: "▲";
+  opacity: 1;
+  color: var(--acc-ink);
+}
+
+.qtable th.sort-desc::after {
+  content: "▼";
+  opacity: 1;
+  color: var(--acc-ink);
+}
+
+.qtable th:first-child,
+.qtable td:first-child {
+  text-align: left;
+}
+
+.qtable tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.qtable tbody tr {
+  transition: background 0.15s;
+}
+
+.qtable tbody tr:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.qtable tr.self {
+  background: rgba(230, 180, 80, 0.1);
+}
+
+/* Future keys: shown (so the table height is stable) but visibly inert. */
+.qtable tr.masked td {
+  color: var(--mut);
+  opacity: 0.45;
+}
+
+.qtable td.masked-note {
+  text-align: left;
+  font-style: italic;
+}
+
+.idx {
+  color: var(--mut);
+  font: 11px ui-monospace, monospace;
+  margin-right: 8px;
+}
+
+.ktok {
+  display: inline-block;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+  white-space: pre;
+  font-family: ui-monospace, monospace;
+}
+
+.mini-track {
+  display: inline-block;
+  width: 56px;
+  height: 9px;
+  margin-right: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  overflow: hidden;
+  vertical-align: middle;
+}
+
+.mini-track .bar {
+  height: 100%;
+  background: linear-gradient(90deg, var(--pred), #f2c879);
+  box-shadow: none;
+}
+
+.mini-p {
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .proj-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================================
+   Query/key map. The SVG viewBox is square and the BFF maps PCA coordinates to it
+   with a single shared scale. The origin stays centered; query selection changes
+   only the gold vector and answer highlight.
+   ========================================================================== */
+#embed-panel {
+  display: flow-root;
+  min-height: 690px;
+}
+
+.embed-loading {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--mut);
+}
+
+.meta .dim {
+  color: var(--mut);
+  opacity: 0.8;
+}
+
+.embed-note {
+  margin: 4px 0 0;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--pred);
+  border-radius: 8px;
+  background: rgba(230, 180, 80, 0.07);
+  color: var(--fg-dim);
+  font-size: 12.5px;
+}
+
+.embed-plot {
+  max-width: 460px;
+  margin: 12px auto 0;
+}
+
+.embed-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #0f131c;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.embed-svg .grid {
+  stroke: rgba(255, 255, 255, 0.055);
+  stroke-width: 1;
+}
+
+.embed-svg .axis {
+  stroke: rgba(195, 200, 214, 0.56);
+  stroke-width: 1.2;
+}
+
+.embed-svg .origin-lbl {
+  font: 9px ui-monospace, monospace;
+  fill: rgba(195, 200, 214, 0.72);
+}
+
+.embed-svg .qseg {
+  stroke: var(--pred);
+  stroke-width: 3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(230, 180, 80, 0.5));
+}
+
+.embed-svg .dot {
+  stroke: var(--acc-2);
+  stroke-width: 0.5;
+  stroke-opacity: 0.5;
+  cursor: crosshair;
+  transition:
+    r 0.12s var(--ease),
+    opacity 0.12s var(--ease);
+}
+
+.embed-svg .ept.masked .dot {
+  stroke: rgba(153, 160, 178, 0.35);
+  stroke-width: 0.4;
+  cursor: default;
+}
+
+.embed-svg .ept:hover .dot {
+  stroke: var(--fg);
+  stroke-opacity: 1;
+}
+
+.embed-svg .ept.top .dot {
+  stroke: var(--pred);
+  stroke-width: 1.2;
+  stroke-opacity: 1;
+  filter: drop-shadow(0 0 5px rgba(230, 180, 80, 0.75));
+}
+
+.embed-svg .ept-lbl {
+  font: 10px ui-monospace, monospace;
+  fill: var(--fg-dim);
+  white-space: pre;
+}
+
+.embed-svg .qmark {
+  fill: var(--pred);
+  stroke: #8a6a1f;
+  stroke-width: 0.75;
+}
+
+.embed-svg .qmark-lbl {
+  font: 600 10px ui-monospace, monospace;
+  fill: var(--pred);
+  text-anchor: middle;
+}
+
+/* legend */
+.embed-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.embed-legend .ek {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+  vertical-align: -1px;
+}
+
+.embed-legend .ek.dot-key {
+  border-radius: 50%;
+  background: rgba(127, 119, 221, 0.8);
+  border: 1px solid var(--acc-2);
+}
+
+.embed-legend .ek.gold {
+  border-radius: 50%;
+  background: var(--pred);
+  box-shadow: 0 0 5px rgba(230, 180, 80, 0.7);
+}
+
+.embed-legend .ek.q {
+  background: var(--pred);
+  transform: rotate(45deg);
+  width: 9px;
+  height: 9px;
+}
+
+/* ============================================================================
+   Phase 4 — KV-cache panel: the cache growing through autoregressive decoding.
+   Cache rows (token + K/V fingerprint strips) are static; the Alpine player only
+   re-binds the α bars and row state per step. Reuses .mechanism / .qkv-head.
+   ========================================================================== */
+#gen-panel {
+  display: flow-root;
+}
+
+.gen-loading {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--mut);
+}
+
+.kv-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 10px;
+  flex-wrap: wrap;
+}
+
+.kv-btn {
+  background: linear-gradient(180deg, var(--card-2), var(--card));
+  border: 1px solid var(--line);
+  color: var(--fg-dim);
+  border-radius: 9px;
+  padding: 6px 12px;
+  font-size: 14px;
+  min-width: 42px;
+  box-shadow: none;
+  transition: color 0.16s, border-color 0.16s;
+}
+
+.kv-btn:hover {
+  transform: none;
+  filter: none;
+  color: var(--fg);
+  border-color: #3b455e;
+}
+
+.kv-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.kv-play {
+  color: var(--acc-ink);
+  border-color: var(--acc);
+}
+
+.kv-scrub {
+  flex: 1;
+  min-width: 120px;
+  accent-color: var(--acc);
+}
+
+.kv-step {
+  font: 12px ui-monospace, monospace;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.kv-readout {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--fg-dim);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--acc);
+  border-radius: 8px;
+  background: rgba(127, 119, 221, 0.06);
+}
+
+.kv-readout b {
+  white-space: pre;
+  font-family: ui-monospace, monospace;
+}
+
+.kv-readout .kv-q {
+  color: var(--acc-ink);
+}
+
+.kv-readout .kv-qt {
+  font-family: ui-monospace, monospace;
+  color: var(--fg);
+  white-space: pre;
+}
+
+.kv-readout .kv-pred {
+  color: var(--pred);
+}
+
+.kv-readout .kv-predp {
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-readout .kv-eot {
+  color: var(--warn);
+}
+
+/* the cache grid: token | K strip | V strip | attention bar */
+.kv-grid {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.kv-colhdr,
+.kv-row {
+  display: grid;
+  grid-template-columns: minmax(116px, 1.3fr) minmax(70px, 2fr) minmax(70px, 2fr) minmax(116px, 1.5fr);
+  align-items: center;
+  gap: 10px;
+  padding: 5px 11px;
+}
+
+.kv-colhdr {
+  font: 10.5px ui-monospace, monospace;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--mut);
+  background: #141824;
+  border-bottom: 1px solid var(--line);
+}
+
+.kv-row {
+  border-bottom: 1px solid var(--line-soft);
+  min-height: 30px;
+  transition: background 0.25s var(--ease), opacity 0.25s var(--ease);
+}
+
+.kv-row:last-child {
+  border-bottom: 0;
+}
+
+.kv-tok {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.kv-idx {
+  flex: 0 0 auto;
+  font: 10.5px ui-monospace, monospace;
+  color: var(--mut);
+}
+
+.kv-tt {
+  min-width: 0;
+  font: 12px ui-monospace, monospace;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* generated rows: teal index so prompt (p#) vs decoded (g#) reads at a glance */
+.kv-row.kv-gen .kv-idx {
+  color: var(--teal);
+}
+
+.kv-strip {
+  display: grid;
+  height: 16px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #0f131c;
+  gap: 1px;
+}
+
+.kv-strip i {
+  display: block;
+  min-width: 0;
+}
+
+.kv-attn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kv-track {
+  flex: 1;
+  height: 9px;
+  min-width: 26px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.kv-bar {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: linear-gradient(90deg, var(--acc), var(--acc-2));
+  border-radius: 5px;
+  transition: width 0.3s var(--ease);
+}
+
+.kv-aw {
+  flex: 0 0 auto;
+  min-width: 40px;
+  text-align: right;
+  font: 11px ui-monospace, monospace;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --- per-step row states (toggled by the Alpine player) --- */
+/* not yet written to the cache: dim, strips greyed, token hidden so the
+   still-to-be-predicted word isn't spoiled before its step arrives */
+.kv-row.kv-pending {
+  opacity: 0.3;
+}
+
+.kv-row.kv-pending .kv-tt {
+  visibility: hidden;
+}
+
+.kv-row.kv-pending .kv-strip {
+  filter: grayscale(1) brightness(0.5);
+}
+
+/* the row reading the cache right now */
+.kv-row.kv-query {
+  background: rgba(127, 119, 221, 0.12);
+}
+
+.kv-row.kv-query .kv-tt {
+  color: var(--acc-ink);
+}
+
+/* the key this query attends to most (usually the sink, column 0) */
+.kv-row.kv-sink .kv-bar {
+  background: linear-gradient(90deg, var(--pred), #f2c879);
+}
+
+.kv-row.kv-sink .kv-aw {
+  color: var(--pred);
+}
+
+/* the row just appended this step flashes gold, then settles */
+.kv-row.kv-fresh {
+  animation: kvFresh 0.7s var(--ease);
+}
+
+@keyframes kvFresh {
+  0% {
+    background: rgba(230, 180, 80, 0.35);
+  }
+  100% {
+    background: rgba(127, 119, 221, 0.12);
+  }
+}
+
+.kv-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 12px 0 0;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.kv-legend .kl {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+  vertical-align: -1px;
+  border-radius: 3px;
+}
+
+.kv-legend .kl.prompt {
+  background: linear-gradient(180deg, #2a3040, #222736);
+  border: 1px solid #353c4e;
+}
+
+.kv-legend .kl.gen {
+  background: rgba(43, 189, 139, 0.4);
+  border: 1px solid var(--teal);
+}
+
+.kv-legend .kl.query {
+  background: rgba(127, 119, 221, 0.3);
+  border: 1px solid var(--acc);
+}
+
+.kv-legend .kl.sink {
+  background: var(--pred);
+}
+
+.kv-legend b.neg {
+  color: rgb(216, 90, 48);
+  font-weight: 600;
+}
+
+.kv-legend b.pos {
+  color: rgb(127, 119, 221);
+  font-weight: 600;
+}
+
+@media (max-width: 620px) {
+  .kv-colhdr,
+  .kv-row {
+    grid-template-columns: minmax(84px, 1fr) 1.6fr 1.6fr minmax(92px, 1.3fr);
+    gap: 7px;
+    padding: 5px 8px;
+  }
+
+  .kv-colhdr span:nth-child(2),
+  .kv-colhdr span:nth-child(3) {
+    font-size: 0; /* hide the wordy K/V headers; the strips are self-evident on mobile */
+  }
+}
+
+/* --- hover tooltip --- */
+.tip {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  max-width: 280px;
+  background: rgba(11, 13, 19, 0.96);
+  border: 1px solid var(--acc);
+  border-radius: 10px;
+  padding: 9px 11px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+}
+
+.tip-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tip-q,
+.tip-k {
+  font-family: ui-monospace, monospace;
+  white-space: pre;
+}
+
+.tip-q {
+  color: var(--pred);
+}
+
+.tip-k {
+  color: var(--acc-ink);
+}
+
+.tip-to {
+  color: var(--mut);
+}
+
+.tip-val {
+  margin-top: 5px;
+  font-family: ui-monospace, monospace;
+}
+
+.tip-val span {
+  color: var(--mut);
+}
+
+.heat .cell {
+  cursor: crosshair;
+}
+
+.heat .cell:hover {
+  stroke: var(--fg);
+  stroke-width: 1;
+}
+
+/* arc edges are thin; let the stroke catch the pointer for hovering */
+svg.arc .edge {
+  pointer-events: stroke;
+  cursor: crosshair;
+}
+
+/* --- next-token prediction markers --- */
+.heat .pred-row {
+  fill: none;
+  stroke: var(--pred);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.heat .pred-lbl,
+svg.arc .pred-lbl {
+  fill: var(--pred);
+  font: 600 12px ui-monospace, monospace;
+}
+
+svg.arc .pred-dot {
+  fill: var(--pred);
+}
+
+svg.arc .edge.pred {
+  stroke: var(--pred);
+}
+
+/* per-token hover zones: transparent, but catch the pointer */
+svg.arc .arc-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: pointer;
+}
+
+/* while focusing a token, dim every edge except the ones it touches */
+svg.arc.focus .edge {
+  opacity: 0.05;
+}
+
+svg.arc.focus .edge.on {
+  opacity: 1;
+}

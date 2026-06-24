@@ -1,0 +1,398 @@
+{{define "result"}}
+{{if .Error}}
+<div class="error">{{.Error}}</div>
+{{else}}{{with .Bundle}}
+<section class="card">
+  <h2>
+    Tokens <small>({{len .Tokens}})</small>
+    {{if .Truncated}}<span class="warn">· truncated to cap</span>{{end}}
+  </h2>
+  <div class="tokens">
+    {{range .Tokens}}<span class="tok">{{.}}</span>{{end}}
+  </div>
+  <p class="meta">
+    {{.Meta.Model}} · {{.Meta.NLayers}} layers · {{.Meta.NHeads}} heads · d_model={{.Meta.DModel}}
+  </p>
+
+  <h2>Next token <small>· top {{len .NextTopK}}</small></h2>
+  <p class="cap topk-hint">Click a prediction to append it to the prompt and re-analyze.</p>
+  <ul class="topk">
+    {{range .NextTopK}}
+    <li>
+      <!-- data-tok is the raw decoded token (leading space preserved); appending it to the
+           prompt reproduces the model's continuation. Delegated click handler re-submits /analyze. -->
+      <button type="button" class="cand-add" data-tok="{{.Tok}}"
+              title="Append “{{.Tok}}” to the prompt and re-analyze">
+        <span class="cand">{{.Tok}}</span>
+        <span class="track"><span class="bar" style="width:{{pct .P}}"></span></span>
+        <span class="p">{{pct .P}}</span>
+        <span class="add-cue" aria-hidden="true">＋</span>
+      </button>
+    </li>
+    {{end}}
+  </ul>
+</section>
+
+<!-- carries the original text across every attention request; lives outside #attn-panel so swaps don't drop it -->
+<form id="attn-meta"><input type="hidden" name="text" value="{{$.Text}}" /></form>
+
+<!-- Architecture sits in-line to the LEFT of the attention panel (sticky rail), so
+     "you are here" stays visible while the viz scrolls. Both persist across htmx swaps. -->
+<div class="attn-layout">
+  <!-- "where are we" architecture map; persists across attention swaps and reads $store.arch -->
+  <section class="card arch" x-data="archDiagram({{.Meta.NLayers}}, {{.Meta.NHeads}})">
+    <h3>
+      Architecture
+      <small>· <span aria-live="polite" aria-atomic="true" x-text="'layer ' + $store.arch.layer + ' · head ' + $store.arch.head + ' · ' + stageName($store.arch.stage)"></span></small>
+    </h3>
+    <!-- JS fills this with a compact decoder + multi-head + scaled-dot-product map. -->
+    <div class="arch-shell" x-ref="shell">
+      <div class="arch-view" x-ref="view"></div>
+    </div>
+  </section>
+
+  <!-- x-data lives here, not on the swapped-in section, so the heatmap/arc choice survives layer + head swaps. -->
+  <div id="attn-panel" x-data="{view:'heat'}"
+       hx-post="/attn" hx-trigger="load" hx-target="#attn-panel"
+       hx-include="#attn-meta" hx-vals='{"layer":0,"head":0}'>
+    <div class="card muted">loading attention…</div>
+  </div>
+</div>
+{{end}}{{end}}
+{{end}}
+
+{{define "attn"}}
+{{if .Error}}<div class="error">{{.Error}}</div>{{else}}{{with .V}}
+{{$lay := .Layer}}
+<section class="card attn" x-init="$store.arch.set({{.Layer}}, {{.Head}})">
+  <div class="attn-head">
+    <h2 style="margin:0">
+      Attention <small>· layer {{.Layer}} · head {{.Head}} · per-head (never averaged)</small>
+    </h2>
+    <div class="toggle" role="group" aria-label="Attention view">
+      <button type="button" :class="{active: view==='heat'}" :aria-pressed="view==='heat'" @click="view='heat'">Heatmap</button>
+      <button type="button" :class="{active: view==='arc'}" :aria-pressed="view==='arc'" @click="view='arc'">Arcs</button>
+    </div>
+  </div>
+
+  <label class="slider">
+    <span>Layer {{.Layer}} / {{.MaxLayer}}</span>
+    <!-- htmx does not auto-include a bare range input's value, so send it explicitly. -->
+    <input type="range" min="0" max="{{.MaxLayer}}" value="{{.Layer}}"
+           hx-post="/attn" hx-target="#attn-panel" hx-include="#attn-meta"
+           hx-vals='js:{layer: parseInt(event.target.value) || 0, head: {{.Head}}, query: archQuery()}'
+           hx-trigger="change" />
+  </label>
+
+  <div class="arch-stage attn-views" data-arch-stage="attention">
+    <!-- Heatmap: row = query, col = key. Lower triangle only (causal). -->
+    <div x-show="view==='heat'">
+      <svg class="heat" viewBox="0 0 {{.SvgW}} {{.SvgH}}" role="img" aria-label="Attention heatmap — layer {{.Layer}}, head {{.Head}}; row = query token, column = key token, lower triangle only (causal mask).">
+        <g transform="translate({{.GridX}},{{.GridY}})">
+          {{range .Cells}}<rect class="cell" x="{{.X}}" y="{{.Y}}" width="{{.S}}" height="{{.S}}" fill="{{.Fill}}" data-w="{{printf "%.4f" .W}}" data-q="{{.Q}}" data-k="{{.K}}" data-qt="{{.QTok}}" data-kt="{{.KTok}}" />{{end}}
+          {{if .HasPred}}<rect class="pred-row" x="{{.PredBox.X}}" y="{{.PredBox.Y}}" width="{{.PredBox.W}}" height="{{.PredBox.H}}" />
+          <text class="pred-lbl" x="{{.PredLbl.X}}" y="{{.PredLbl.Y}}">{{.PredLbl.Tok}}</text>{{end}}
+          {{range .KeyLbls}}<text class="axt" transform="translate({{.X}},{{.Y}}) rotate(-45)">{{.Tok}}</text>{{end}}
+          {{range .QryLbls}}<text class="axl" x="{{.X}}" y="{{.Y}}">{{.Tok}}</text>{{end}}
+        </g>
+      </svg>
+      <p class="cap">Row = query · column = key · lower triangle only (causal mask) · column&nbsp;0 is the attention sink. The highlighted <strong>bottom row</strong> is the attention that predicts the next token&nbsp;{{.PredLbl.Tok}}. Hover any cell for its value.</p>
+    </div>
+
+    <!-- Arc view: tokens on a line, edge opacity = attention weight. -->
+    <div x-show="view==='arc'" x-cloak>
+      <svg class="arc" viewBox="0 0 {{.ArcVBW}} {{.ArcVBH}}" role="img" aria-label="Attention arc diagram — layer {{.Layer}}, head {{.Head}}; tokens left to right, edge opacity and thickness encode attention weight.">
+        {{range .Arcs}}<path class="edge{{if .Pred}} pred{{end}}" d="{{.Path}}" stroke-opacity="{{.Opacity}}" stroke-width="{{printf "%.2f" .SW}}" data-w="{{printf "%.4f" .W}}" data-q="{{.Q}}" data-k="{{.K}}" data-qt="{{.QTok}}" data-kt="{{.KTok}}" />{{end}}
+        {{range .ArcDots}}<circle class="dot" cx="{{.X}}" cy="{{.Y}}" r="2.5" data-i="{{.I}}" />{{end}}
+        {{range .ArcLbls}}<text class="atk" transform="translate({{.X}},{{.Y}}) rotate(40)" data-i="{{.I}}">{{.Tok}}</text>{{end}}
+        {{if .HasPred}}<circle class="pred-dot" cx="{{.ArcPredDot.X}}" cy="{{.ArcPredDot.Y}}" r="3" />
+        <text class="atk pred-lbl" transform="translate({{.ArcPredLbl.X}},{{.ArcPredLbl.Y}}) rotate(40)">{{.ArcPredLbl.Tok}}</text>{{end}}
+        <!-- transparent per-token hover zones (isolate a token's edges) -->
+        {{range .ArcHits}}<rect class="arc-hit" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}" data-i="{{.I}}" />{{end}}
+      </svg>
+      <p class="cap">Tokens left→right; edge opacity &amp; thickness = attention weight. Edges into the last token's prediction&nbsp;({{.ArcPredLbl.Tok}}) are gold. <strong>Hover a token</strong> to see only its edges; hover an edge for its value.</p>
+    </div>
+  </div>
+
+  <div class="arch-stage head-stage" data-arch-stage="heads">
+    <h3>Heads <small>· click to inspect</small></h3>
+    <div class="thumbs">
+      {{range .Thumbs}}
+      <button type="button" class="thumb {{if .Sel}}sel{{end}}"
+              aria-label="Head {{.Head}}" aria-pressed="{{if .Sel}}true{{else}}false{{end}}"
+              hx-post="/attn" hx-target="#attn-panel" hx-include="#attn-meta"
+              hx-vals='js:{layer: {{$lay}}, head: {{.Head}}, query: archQuery()}'>
+        <svg viewBox="0 0 {{$.V.ThumbDim}} {{$.V.ThumbDim}}">
+          {{range .Cells}}<rect x="{{.X}}" y="{{.Y}}" width="{{.S}}" height="{{.S}}" fill="{{.Fill}}" />{{end}}
+        </svg>
+        <span>h{{.Head}}</span>
+      </button>
+      {{end}}
+    </div>
+  </div>
+
+  <div id="qkv-panel" class="arch-stage" data-arch-stage="qkv" style="min-height:{{.QkvMinH}}px"
+       hx-post="/qkv" hx-trigger="load" hx-target="#qkv-panel"
+       hx-include="#attn-meta" hx-vals='{"layer":{{.Layer}},"head":{{.Head}},"query":{{.Query}}}'>
+    <div class="muted qkv-loading">loading Q/K/V mechanics…</div>
+  </div>
+
+  <!-- Query geometry: the same selection projected so x = attention score. Lazy-loads
+       under the mechanism table; height is constant so it never jumps the page. -->
+  <div id="embed-panel" class="arch-stage" data-arch-stage="embed"
+       hx-post="/embed" hx-trigger="load" hx-target="#embed-panel"
+       hx-include="#attn-meta" hx-vals='{"layer":{{.Layer}},"head":{{.Head}},"query":{{.Query}}}'>
+    <div class="muted embed-loading">loading query geometry…</div>
+  </div>
+
+  <!-- KV cache: greedily decode, then animate the cache growing one K/V row per step, each new
+       query re-reading the whole cache. Layer/head-keyed; reserves height so it never jumps. -->
+  <div id="gen-panel" class="arch-stage" data-arch-stage="cache" style="min-height:{{.GenMinH}}px"
+       hx-post="/generate" hx-trigger="load" hx-target="#gen-panel"
+       hx-include="#attn-meta" hx-vals='{"layer":{{.Layer}},"head":{{.Head}}}'>
+    <div class="muted gen-loading">loading KV-cache animation…</div>
+  </div>
+
+  {{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
+</section>
+{{end}}{{end}}
+{{end}}
+
+{{define "qkv"}}
+{{if .Error}}<div class="error">{{.Error}}</div>{{else}}{{with .Q}}{{$q := .}}
+<section class="mechanism">
+  <div class="qkv-head">
+    <h3>
+      Q/K/V mechanism
+      <small>· layer {{.Layer}} · head {{.Head}} · query {{.Query}} “{{.QueryTok}}”</small>
+    </h3>
+    <p class="meta">
+      d_head={{.DHead}} · scale=√d_head={{printf "%.2f" .Scale}} · ||Q||={{printf "%.2f" .QNorm}} · ||ΣαV||={{printf "%.2f" .OutputNorm}}
+    </p>
+  </div>
+
+  <div class="query-pick" aria-label="Query token">
+    {{range $i, $tok := .Tokens}}
+    <button type="button" class="qtoken {{if eq $i $q.Query}}sel{{end}}"
+            aria-pressed="{{if eq $i $q.Query}}true{{else}}false{{end}}" data-query="{{$i}}"
+            hx-post="/qkv" hx-target="#qkv-panel" hx-include="#attn-meta"
+            hx-vals='{"layer":{{$q.Layer}},"head":{{$q.Head}},"query":{{$i}}}'>
+      <span>q{{$i}}</span><b>{{$tok}}</b>
+    </button>
+    {{end}}
+  </div>
+
+  <div class="proj-legend">
+    <span class="pl-end">−1</span>
+    <span class="pl-bar"></span>
+    <span class="pl-end">+1</span>
+    <span class="pl-note">cell = mean weight, normalized per matrix · <b class="neg">orange</b> negative · <b class="pos">purple</b> positive · opacity = magnitude</span>
+  </div>
+
+  <div class="proj-row">
+    {{range .Projections}}
+    <div class="proj">
+      <div class="proj-title">
+        <strong>{{.Label}}</strong>
+        <small>{{.InDim}}×{{.OutDim}} · |w| μ={{printf "%.4f" .MeanAbs}} · max={{printf "%.4f" .MaxAbs}}</small>
+      </div>
+      <div class="proj-grid" style="grid-template-columns:repeat({{.Cols}}, minmax(0, 1fr));">
+        {{range .Cells}}<span style="background:{{projFill .}}"></span>{{end}}
+      </div>
+    </div>
+    {{end}}
+  </div>
+
+  <div class="qtable-wrap">
+    <table class="qtable">
+      <thead>
+        <tr>
+          <th data-col="key" role="button" tabindex="0" aria-sort="none" title="Sort by key index">key</th>
+          <th data-col="dot" role="button" tabindex="0" aria-sort="none" title="Sort by Q·K">Q·K</th>
+          <th data-col="scaled" role="button" tabindex="0" aria-sort="none" title="Sort by scaled score">scaled</th>
+          <th data-col="weight" role="button" tabindex="0" aria-sort="none" title="Sort by softmax α — most-attended first">softmax α</th>
+          <th data-col="vnorm" role="button" tabindex="0" aria-sort="none" title="Sort by ||V||">||V||</th>
+          <th data-col="contrib" role="button" tabindex="0" aria-sort="none" title="Sort by ||αV||">||αV||</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{/* Iterate every token, not just the causal subset, so the table keeps a
+             constant height across query selections (no page reflow / scroll jump).
+             Keys after the selected query are shown muted as masked future tokens. */}}
+        {{range $i, $tok := .Tokens}}
+        {{if le $i $q.Query}}
+        {{$r := index $q.Rows $i}}
+        <tr class="{{if eq $i $q.Query}}self{{end}}"
+            data-key="{{$i}}" data-dot="{{printf "%.6f" $r.Dot}}" data-scaled="{{printf "%.6f" $r.Scaled}}"
+            data-weight="{{printf "%.6f" $r.Weight}}" data-vnorm="{{printf "%.6f" $r.VNorm}}" data-contrib="{{printf "%.6f" $r.ContribNorm}}">
+          <td><span class="idx">k{{$i}}</span><span class="ktok">{{$tok}}</span></td>
+          <td>{{printf "%.4f" $r.Dot}}</td>
+          <td>{{printf "%.4f" $r.Scaled}}</td>
+          <td>
+            <span class="mini-track"><span class="bar" style="width:{{pct $r.Weight}}"></span></span>
+            <span class="mini-p">{{pct $r.Weight}}</span>
+          </td>
+          <td>{{printf "%.4f" $r.VNorm}}</td>
+          <td>{{printf "%.4f" $r.ContribNorm}}</td>
+        </tr>
+        {{else}}
+        <tr class="masked" data-masked="1" data-key="{{$i}}">
+          <td><span class="idx">k{{$i}}</span><span class="ktok">{{$tok}}</span></td>
+          <td class="masked-note" colspan="5">masked — future token</td>
+        </tr>
+        {{end}}
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  <p class="cap">For the selected query, Q is compared with every previous K, scaled, softmaxed into α, then used to mix the V rows. Projection tiles show this layer/head's W_Q, W_K, and W_V slices (see legend above).</p>
+</section>
+{{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
+{{end}}{{end}}
+{{end}}
+
+{{define "gen"}}
+{{if .Error}}<div class="error">{{.Error}}</div>{{else}}{{with .V}}{{$v := .}}
+<section class="mechanism kvcache" x-data="kvCache({{.FramesJSON}})" x-init="init()">
+  <div class="qkv-head">
+    <h3>
+      KV cache <small>· autoregressive decoding · layer {{.Layer}} · head {{.Head}}</small>
+    </h3>
+    <p class="meta">
+      prompt {{.PromptLen}} tok · +{{.NGenerated}} generated · cache = {{.NTokens}} rows ·
+      <span class="dim">each K/V computed once, reused every step</span>
+    </p>
+  </div>
+
+  <!-- playback: the cache grows one row per step; the player only re-binds attention bars
+       and reveals freshly-cached rows, so the strips below are drawn once and never rebuilt. -->
+  <div class="kv-controls" role="group" aria-label="Decoding playback">
+    <button type="button" class="kv-btn" @click="reset()" aria-label="Restart" title="Restart">⏮</button>
+    <button type="button" class="kv-btn" @click="back()" :disabled="step===0" aria-label="Step back" title="Step back">◀</button>
+    <button type="button" class="kv-btn kv-play" @click="toggle()" x-text="playing ? '⏸' : '▶'"
+            :aria-label="playing ? 'Pause' : 'Play'" :title="playing ? 'Pause' : 'Play'"></button>
+    <button type="button" class="kv-btn" @click="fwd()" :disabled="step>=last()" aria-label="Step forward" title="Step forward">▶</button>
+    <input class="kv-scrub" type="range" min="0" :max="last()" x-model.number="step" @input="pause()"
+           aria-label="Decoding step" />
+    <span class="kv-step" x-text="'step ' + step + ' / ' + last()"></span>
+  </div>
+
+  <p class="kv-readout">
+    query <b class="kv-q" x-text="'q' + cur().pos"></b>
+    “<span class="kv-qt" x-text="cur().query_tok"></span>”
+    reads <span x-text="(cur().pos + 1)"></span>&nbsp;cached key(s) →
+    predicts <b class="kv-pred" x-text="cur().pred_tok"></b>
+    <span class="kv-predp" x-text="'(' + (cur().pred_p*100).toFixed(1) + '%)'"></span>
+    <span class="kv-eot" x-show="cur().pred_is_eot" x-cloak>· ⟨end-of-text⟩</span>
+  </p>
+
+  <div class="kv-grid">
+    <div class="kv-colhdr" aria-hidden="true">
+      <span>token</span>
+      <span>K — key vector (cached)</span>
+      <span>V — value vector (cached)</span>
+      <span>α · this query → key</span>
+    </div>
+    {{range $j, $row := .Rows}}
+    <div class="kv-row{{if $row.Generated}} kv-gen{{end}}" :class="rowClass({{$j}})" data-key="{{$row.Key}}">
+      <span class="kv-tok">
+        <span class="kv-idx">{{if $row.Generated}}g{{else}}p{{end}}{{$row.Key}}</span>
+        <b class="kv-tt">{{$row.Tok}}</b>
+      </span>
+      <span class="kv-strip kstrip" style="grid-template-columns:repeat({{$v.StripCols}},1fr)">
+        {{range $row.KCells}}<i style="background:{{projFill .}}"></i>{{end}}
+      </span>
+      <span class="kv-strip vstrip" style="grid-template-columns:repeat({{$v.StripCols}},1fr)">
+        {{range $row.VCells}}<i style="background:{{projFill .}}"></i>{{end}}
+      </span>
+      <span class="kv-attn">
+        <span class="kv-track"><span class="kv-bar" :style="barStyle({{$j}})"></span></span>
+        <span class="kv-aw" x-text="weightTxt({{$j}})"></span>
+      </span>
+    </div>
+    {{end}}
+  </div>
+
+  <p class="kv-legend">
+    <span class="kl prompt"></span>prompt ·
+    <span class="kl gen"></span>generated ·
+    <span class="kl query"></span>current query ·
+    <span class="kl sink"></span>most-attended key ·
+    strip cell = mean of {{.DimsPerCell}} dims (<b class="neg">orange</b> −, <b class="pos">purple</b> +)
+  </p>
+  <p class="cap">
+    During decoding the model never recomputes the past: each token's <strong>K</strong> and <strong>V</strong> are
+    written to the cache once and reused at every later step. Press play — each step appends one K/V row (the token
+    just predicted), then the new query attends over the <em>entire</em> cache (causal: itself + every earlier key) and
+    predicts the next token, which becomes the next row. The α bars are this layer/head's attention from the current
+    query; column&nbsp;0 is typically the attention sink.
+  </p>
+</section>
+{{if .StoppedOnEot}}<p class="warn">Decoding stopped early at ⟨end-of-text⟩ ({{.NGenerated}} token(s) generated).</p>{{end}}
+{{if .Capped}}<p class="warn">Decoding stopped at the {{.NTokens}}-token cap.</p>{{end}}
+{{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
+{{end}}{{end}}
+{{end}}
+
+{{define "embed"}}
+{{if .Error}}<div class="error">{{.Error}}</div>{{else}}{{with .V}}{{$v := .}}
+<section class="mechanism embed">
+  <div class="qkv-head">
+    <h3>
+      Q/K map
+      <small>· layer {{.Layer}} · head {{.Head}} · query {{.Query}} “{{.QueryTok}}”</small>
+    </h3>
+    <p class="meta">
+      stable 2D projection · selected ‖Q‖={{printf "%.2f" .QNorm}} ·
+      answer k{{.ArgmaxKey}} “{{.ArgmaxTok}}” α={{printf "%.3f" .ArgmaxWeight}} ·
+      plane={{.PlanePct}} of Q/K variation
+    </p>
+  </div>
+
+  <div class="query-pick" aria-label="Query token">
+    {{range $i, $tok := .Tokens}}
+    <button type="button" class="qtoken {{if eq $i $v.Query}}sel{{end}}"
+            aria-pressed="{{if eq $i $v.Query}}true{{else}}false{{end}}" data-query="{{$i}}"
+            hx-post="/embed" hx-target="#embed-panel" hx-include="#attn-meta"
+            hx-vals='{"layer":{{$v.Layer}},"head":{{$v.Head}},"query":{{$i}}}'>
+      <span>q{{$i}}</span><b>{{$tok}}</b>
+    </button>
+    {{end}}
+  </div>
+
+  {{if .Degenerate}}<p class="embed-note">Note: {{.DegenerateReason}}</p>{{end}}
+
+  <div class="embed-plot">
+    <svg class="embed-svg" viewBox="0 0 {{.SvgW}} {{.SvgH}}" role="img"
+         aria-label="Stable Q/K map with centered axes, all key tokens, selected query vector, and highlighted answer.">
+      {{range .Grids}}
+      <line class="grid" x1="{{printf "%.1f" .X1}}" y1="{{printf "%.1f" .Y1}}" x2="{{printf "%.1f" .X2}}" y2="{{printf "%.1f" .Y2}}" />
+      {{end}}
+      <line class="axis x" x1="{{printf "%.1f" .AxisX1}}" y1="{{printf "%.1f" .AxisY}}" x2="{{printf "%.1f" .AxisX2}}" y2="{{printf "%.1f" .AxisY}}" />
+      <line class="axis y" x1="{{printf "%.1f" .AxisX}}" y1="{{printf "%.1f" .AxisY1}}" x2="{{printf "%.1f" .AxisX}}" y2="{{printf "%.1f" .AxisY2}}" />
+      <text class="origin-lbl" x="{{printf "%.1f" .OriginX}}" y="{{printf "%.1f" .OriginY}}" dx="5" dy="-5">0,0</text>
+      {{if .HasQuerySeg}}<line class="qseg" x1="{{printf "%.1f" .OriginX}}" y1="{{printf "%.1f" .OriginY}}" x2="{{printf "%.1f" .QueryX}}" y2="{{printf "%.1f" .QueryY}}" />{{end}}
+      {{range .Dots}}
+      <g class="ept{{if .Top}} top{{end}}{{if .Masked}} masked{{end}}">
+        <circle class="dot" cx="{{printf "%.1f" .CX}}" cy="{{printf "%.1f" .CY}}" r="{{printf "%.2f" .R}}" fill="{{.Fill}}"
+                {{if not .Masked}}
+                data-w="{{printf "%.4f" .W}}" data-q="{{.Q}}" data-k="{{.K}}" data-qt="{{.QTok}}" data-kt="{{.KTok}}" />
+                {{else}}aria-label="future key k{{.K}} {{.KTok}}" />{{end}}
+        {{if .Label}}<text class="ept-lbl" x="{{printf "%.1f" .LX}}" y="{{printf "%.1f" .LY}}" text-anchor="{{.Anchor}}">{{.Label}}</text>{{end}}
+      </g>
+      {{end}}
+      <path class="qmark" d="{{.QueryMark}}" />
+      <text class="qmark-lbl" x="{{printf "%.1f" .QueryX}}" y="{{printf "%.1f" .QueryY}}" dy="-10">q{{.Query}}</text>
+    </svg>
+  </div>
+
+  <p class="embed-legend">
+    <span class="ek dot-key"></span>keys ·
+    <span class="ek gold"></span>answer ·
+    <span class="ek q"></span>selected query ·
+    future keys are muted
+  </p>
+</section>
+{{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
+{{end}}{{end}}
+{{end}}

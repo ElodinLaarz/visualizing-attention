@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>attn-viz — Transformer attention visualizer</title>
+    <link rel="stylesheet" href="/static/app.css" />
+    <script src="https://unpkg.com/htmx.org@2.0.3"></script>
+    <script defer src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  </head>
+  <body>
+    <main class="wrap">
+      <h1>attn-viz</h1>
+      <p class="sub">
+        GPT-2 under the microscope. Tokens, next-token distribution, and
+        <strong>per-head attention</strong> (heatmap + arcs, every head, never averaged).
+        Q/K/V projection mechanics are inspectable per layer/head, and the
+        <strong>KV cache</strong> animates growing through autoregressive decoding.
+      </p>
+
+      <form hx-post="/analyze" hx-target="#result" hx-indicator="#spin">
+        <textarea name="text" rows="3" placeholder="Type a sentence…">Hello world how are you</textarea>
+        <div class="row">
+          <button type="submit">Analyze</button>
+          <span id="spin" class="htmx-indicator">analyzing…</span>
+        </div>
+      </form>
+
+      <div id="result"></div>
+    </main>
+
+    <!-- Custom hover tooltip for heatmap cells and arc edges. Delegated from
+         document so it keeps working across htmx fragment swaps. -->
+    <div id="tip" class="tip" hidden></div>
+    <!-- Holds a snapshot of the outgoing matrix during a layer/head crossfade. -->
+    <div id="matrix-ghost" aria-hidden="true"></div>
+    <script>
+      (function () {
+        const tip = document.getElementById("tip");
+        const esc = (s) =>
+          (s ?? "").replace(/[&<>"]/g, (c) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])
+          );
+        const show = (el) => {
+          const w = el.getAttribute("data-w");
+          if (w === null) return false;
+          const q = el.getAttribute("data-q"),
+            k = el.getAttribute("data-k"),
+            qt = esc(el.getAttribute("data-qt")),
+            kt = esc(el.getAttribute("data-kt")),
+            pct = (parseFloat(w) * 100).toFixed(1);
+          tip.innerHTML =
+            `<div class="tip-pair"><span class="tip-q">q${q} “${qt}”</span>` +
+            `<span class="tip-to">attends to</span>` +
+            `<span class="tip-k">k${k} “${kt}”</span></div>` +
+            `<div class="tip-val"><b>${w}</b> <span>(${pct}%)</span></div>`;
+          tip.hidden = false;
+          return true;
+        };
+        document.addEventListener("mouseover", (e) => {
+          const el = e.target.closest("[data-w]");
+          if (el) show(el);
+        });
+        document.addEventListener("mouseout", (e) => {
+          if (e.target.closest("[data-w]")) tip.hidden = true;
+        });
+        document.addEventListener("mousemove", (e) => {
+          if (tip.hidden) return;
+          const pad = 14,
+            r = tip.getBoundingClientRect();
+          let x = e.clientX + pad,
+            y = e.clientY + pad;
+          if (x + r.width > innerWidth) x = e.clientX - r.width - pad;
+          if (y + r.height > innerHeight) y = e.clientY - r.height - pad;
+          tip.style.left = x + "px";
+          tip.style.top = y + "px";
+        });
+      })();
+
+      // Click a next-token prediction to append it to the prompt and re-analyze.
+      // data-tok holds the raw decoded token (leading space preserved), so appending it
+      // to the textarea reproduces the model's continuation exactly; requestSubmit() then
+      // fires the form's submit event, which htmx intercepts to POST /analyze and re-render
+      // #result. Delegated from document so it keeps working across htmx fragment swaps.
+      (function () {
+        document.addEventListener("click", (e) => {
+          const btn = e.target.closest(".cand-add[data-tok]");
+          if (!btn) return;
+          const ta = document.querySelector('form[hx-post="/analyze"] textarea[name="text"]');
+          if (!ta) return;
+          ta.value += btn.dataset.tok;
+          const form = ta.closest("form");
+          if (form) form.requestSubmit();
+        });
+      })();
+
+      // Hover a token's baseline zone to isolate its arc edges (declutter).
+      (function () {
+        document.addEventListener("mouseover", (e) => {
+          const hit = e.target.closest(".arc-hit");
+          if (!hit) return;
+          const svg = hit.closest("svg.arc"),
+            i = hit.dataset.i;
+          svg.classList.add("focus");
+          svg.querySelectorAll(".edge").forEach((p) => {
+            p.classList.toggle("on", p.dataset.q === i || p.dataset.k === i);
+          });
+        });
+        document.addEventListener("mouseout", (e) => {
+          const hit = e.target.closest(".arc-hit");
+          if (!hit) return;
+          const svg = hit.closest("svg.arc");
+          svg.classList.remove("focus");
+          svg.querySelectorAll(".edge.on").forEach((p) => p.classList.remove("on"));
+        });
+      })();
+
+      // Smooth attention-slice changes. htmx replaces the panel wholesale (old DOM
+      // gone before new exists), so CSS alone can't overlap old and new. Instead: on
+      // each /attn swap, snapshot the outgoing matrix into a fixed #matrix-ghost
+      // overlay at its exact on-screen box. The new matrix paints solid underneath;
+      // the opaque ghost then fades off the top to reveal it — no blank or washed-out
+      // frame. Document-level so it survives swaps.
+      (function () {
+        const ghost = document.getElementById("matrix-ghost");
+        if (!ghost) return;
+        let timer = null;
+        const isPanel = (e) => {
+          const t = (e.detail && e.detail.target) || e.target;
+          return t && t.id === "attn-panel";
+        };
+        // The visible matrix is whichever of heat/arc is actually laid out (x-show).
+        const visibleMatrix = () => {
+          const svgs = document.querySelectorAll(
+            "#attn-panel svg.heat, #attn-panel svg.arc"
+          );
+          for (const s of svgs) if (s.getClientRects().length) return s;
+          return null;
+        };
+        document.addEventListener("htmx:beforeSwap", (e) => {
+          if (!isPanel(e)) return;
+          const svg = visibleMatrix();
+          if (!svg) return; // first load (placeholder) — nothing to fade from
+          const r = svg.getBoundingClientRect();
+          if (r.width < 4) return;
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          const clone = svg.cloneNode(true);
+          clone.removeAttribute("style");
+          clone.style.width = "100%";
+          clone.style.height = "100%";
+          ghost.innerHTML = "";
+          ghost.appendChild(clone);
+          ghost.style.left = r.left + "px";
+          ghost.style.top = r.top + "px";
+          ghost.style.width = r.width + "px";
+          ghost.style.height = r.height + "px";
+          ghost.classList.add("show");
+          // force layout before flipping opacity, so the transition runs
+          void ghost.offsetWidth;
+          ghost.style.opacity = "1";
+        });
+        document.addEventListener("htmx:afterSwap", (e) => {
+          if (!isPanel(e)) return;
+          if (!ghost.classList.contains("show")) return;
+          // next frame: drop the ghost as the new matrix keyframes in
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              ghost.style.opacity = "0";
+            })
+          );
+          timer = setTimeout(() => {
+            ghost.classList.remove("show");
+            ghost.innerHTML = "";
+            timer = null;
+          }, 380);
+        });
+      })();
+
+      // Keyboard focus survives panel swaps. htmx replaces #attn-panel / #qkv-panel
+      // wholesale, so a control that had focus (head thumb, query token, slider) is
+      // destroyed and focus falls back to <body>. When that happens, restore focus
+      // to the equivalent selected control in the fresh DOM. Guarded on activeElement
+      // === body so it only fires when focus was actually lost (never steals focus
+      // from elsewhere on the page); preventScroll so it can't move the viewport.
+      (function () {
+        document.addEventListener("htmx:afterSwap", (e) => {
+          const t = (e.detail && e.detail.target) || e.target;
+          if (!t || !t.id) return;
+          if (document.activeElement && document.activeElement !== document.body) return;
+          let el = null;
+          if (t.id === "attn-panel")
+            el = t.querySelector(".thumb.sel") || t.querySelector("input[type=range]");
+          else if (t.id === "qkv-panel") el = t.querySelector(".qtoken.sel");
+          if (el) el.focus({ preventScroll: true });
+        });
+      })();
+
+      // Sortable Q/K/V table. Click (or Enter/Space on) a column header to sort the causal
+      // rows by that column; click again to flip direction. Numeric columns start
+      // descending so "softmax α" surfaces the most-attended keys at the top; the key
+      // column starts ascending (natural order). Masked future-token rows stay pinned at
+      // the bottom, so the table's height (and its no-jump reserve) never changes. The
+      // chosen sort is remembered and re-applied after every Q/K/V swap (query / layer /
+      // head change), so it persists like the selected query.
+      (function () {
+        const sort = { col: null, dir: -1 };
+
+        function apply(table) {
+          if (!table || !sort.col) return;
+          const tb = table.tBodies[0];
+          if (!tb) return;
+          const rows = Array.from(tb.rows);
+          const causal = rows.filter((r) => !r.dataset.masked);
+          const masked = rows.filter((r) => r.dataset.masked);
+          const { col, dir } = sort;
+          causal.sort((a, b) => {
+            const av = parseFloat(a.dataset[col]),
+              bv = parseFloat(b.dataset[col]);
+            return (av < bv ? -1 : av > bv ? 1 : 0) * dir;
+          });
+          causal.forEach((r) => tb.appendChild(r));
+          masked.forEach((r) => tb.appendChild(r));
+          table.querySelectorAll("th[data-col]").forEach((th) => {
+            const on = th.dataset.col === col;
+            th.classList.toggle("sort-asc", on && dir === 1);
+            th.classList.toggle("sort-desc", on && dir === -1);
+            th.setAttribute("aria-sort", on ? (dir === 1 ? "ascending" : "descending") : "none");
+          });
+        }
+
+        function onHeader(th) {
+          const col = th.dataset.col;
+          if (sort.col === col) sort.dir = -sort.dir;
+          else {
+            sort.col = col;
+            sort.dir = col === "key" ? 1 : -1; // most-attended / largest first for numeric cols
+          }
+          apply(th.closest("table.qtable"));
+        }
+
+        document.addEventListener("click", (e) => {
+          const th = e.target.closest(".qtable th[data-col]");
+          if (th) onHeader(th);
+        });
+        document.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          const th = e.target.closest(".qtable th[data-col]");
+          if (th) {
+            e.preventDefault();
+            onHeader(th);
+          }
+        });
+        // Re-apply the remembered sort whenever the Q/K/V panel reloads.
+        document.addEventListener("htmx:afterSwap", (e) => {
+          const t = (e.detail && e.detail.target) || e.target;
+          if (t && t.id === "qkv-panel") apply(t.querySelector("table.qtable"));
+        });
+      })();
+    </script>
+
+    <script>
+      // Shared "where are we in the model" state. The attention panel pushes the
+      // current layer/head on every htmx swap; the architecture diagram reads it.
+      document.addEventListener("alpine:init", () => {
+        Alpine.store("arch", {
+          layer: 0,
+          head: 0,
+          stage: "attention",
+          query: -1, // selected query token (-1 = last); persists across layer/head swaps
+          set(layer, head) {
+            this.layer = layer;
+            this.head = head;
+            window.dispatchEvent(new CustomEvent("arch-change"));
+          },
+          setStage(stage) {
+            if (!stage || this.stage === stage) return;
+            this.stage = stage;
+            window.dispatchEvent(new CustomEvent("arch-change"));
+          },
+        });
+      });
+
+      // The selected query token must survive a layer/head change (which re-renders the
+      // attention panel and re-lazy-loads the Q/K/V + geometry panels). We keep it in the
+      // arch store and feed it into every /attn request via hx-vals js:{… query: archQuery()}.
+      // archQuery() is read by htmx at request time, so it always reflects the live choice.
+      window.archQuery = function () {
+        return window.Alpine && Alpine.store("arch") ? Alpine.store("arch").query : -1;
+      };
+      // Clicking any query chip (in either panel) records the choice. Delegated from
+      // document so it keeps working across htmx fragment swaps.
+      document.addEventListener("click", (e) => {
+        const chip = e.target.closest(".qtoken[data-query]");
+        if (!chip || !window.Alpine || !Alpine.store("arch")) return;
+        const q = parseInt(chip.dataset.query, 10);
+        if (!Number.isNaN(q)) Alpine.store("arch").query = q;
+      });
+
+      // The rail changes detail level as the reader scrolls through the attention
+      // panel: matrix/head picker/QKV map/KV cache each has a data-arch-stage
+      // marker. Pick the marked section nearest the reading line in the viewport.
+      (function () {
+        const valid = new Set(["attention", "heads", "qkv", "embed", "cache"]);
+        let raf = 0;
+
+        function detect() {
+          raf = 0;
+          if (!window.Alpine || !Alpine.store("arch")) return;
+          const els = Array.from(document.querySelectorAll("[data-arch-stage]"));
+          if (!els.length) return;
+          const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+          const readLine = Math.max(120, vh * 0.46);
+          let bestStage = "";
+          let bestScore = -Infinity;
+
+          els.forEach((el, i) => {
+            const stage = el.dataset.archStage;
+            if (!valid.has(stage)) return;
+            const r = el.getBoundingClientRect();
+            const top = Math.max(0, r.top);
+            const bot = Math.min(vh, r.bottom);
+            const visible = bot - top;
+            if (visible <= 8) return;
+            const spansLine = r.top <= readLine && r.bottom >= readLine ? 100000 : 0;
+            const mid = top + visible / 2;
+            const score = spansLine + visible - Math.abs(mid - readLine) * 0.42 + i * 0.01;
+            if (score > bestScore) {
+              bestScore = score;
+              bestStage = stage;
+            }
+          });
+
+          if (bestStage) Alpine.store("arch").setStage(bestStage);
+        }
+
+        function schedule() {
+          if (raf) return;
+          raf = requestAnimationFrame(detect);
+        }
+
+        window.addEventListener("scroll", schedule, { passive: true });
+        window.addEventListener("resize", schedule);
+        document.addEventListener("htmx:afterSwap", () => setTimeout(schedule, 0));
+        document.addEventListener("htmx:afterSettle", schedule);
+        document.addEventListener("DOMContentLoaded", schedule);
+        setTimeout(schedule, 0);
+      })();
+
+      const archStageNames = {
+        attention: "scaled dot-product",
+        heads: "multi-head attention",
+        qkv: "Q/K/V matmul",
+        embed: "Q/K geometry",
+        cache: "KV cache",
+      };
+
+      // "You are here" rail: a compact stack of decoder blocks. A layer stays
+      // simple until the user clicks it; the clicked/selected block opens in
+      // place to show its Add & Norm / FFN / MHA / SDPA internals.
+      function archDiagram(nLayers, nHeads) {
+        return {
+          nLayers,
+          nHeads,
+          expandedLayer: null,
+          init() {
+            // New text analyzed -> default the selected query back to the last token.
+            // (This component re-inits only on /analyze, not on layer/head swaps.)
+            if (Alpine.store("arch")) Alpine.store("arch").query = -1;
+            this.expandedLayer = null;
+            this.build();
+            this.update();
+            window.addEventListener("arch-change", () => this.update());
+          },
+          stageName(stage) {
+            return archStageNames[stage] || archStageNames.attention;
+          },
+          // dot hue ramp, kept clear of the violet accent/ring (~250): block 0
+          // (nearest the embeddings) teal → top block amber, so depth reads at a
+          // glance and never blends into the selection chrome.
+          hue(i) {
+            const N = this.nLayers;
+            return Math.round(175 - (N <= 1 ? 0 : (175 - 40) * (i / (N - 1))));
+          },
+          build() {
+            const N = this.nLayers;
+            const heads = Array.from({ length: this.nHeads }, (_, h) =>
+              `<button type="button" class="arch-head-chip" data-head="${h}" aria-label="Head ${h}">h${h}</button>`
+            ).join("");
+            const body =
+              `<div class="arch-layer-body">` +
+                `<div class="arch-node arch-node-slim" data-node="ffn-norm">Add &amp; Norm</div>` +
+                `<div class="arch-link" aria-hidden="true"></div>` +
+                `<div class="arch-node" data-node="ffn">Feed Forward</div>` +
+                `<div class="arch-link" aria-hidden="true"></div>` +
+                `<div class="arch-node arch-node-slim" data-node="attn-norm">Add &amp; Norm</div>` +
+                `<div class="arch-link" aria-hidden="true"></div>` +
+                `<div class="arch-node arch-mha-node" data-node="mha">` +
+                  `<span>Masked Multi-Head Attention</span>` +
+                  `<div class="arch-heads" data-node="heads">${heads}</div>` +
+                `</div>` +
+                `<div class="arch-detail">` +
+                  `<div class="arch-detail-title">Selected head <span data-role="head-label">h0</span></div>` +
+                  `<div class="arch-node arch-node-slim" data-node="mha-linear-out">Linear</div>` +
+                  `<div class="arch-link" aria-hidden="true"></div>` +
+                  `<div class="arch-node arch-node-slim" data-node="concat">Concat</div>` +
+                  `<div class="arch-link" aria-hidden="true"></div>` +
+                  `<div class="arch-head-stack" data-node="head-stack">` +
+                    `<span class="arch-head-shadow shadow-a" aria-hidden="true"></span>` +
+                    `<span class="arch-head-shadow shadow-b" aria-hidden="true"></span>` +
+                    `<div class="arch-head-card">Scaled Dot-Product Attention <b data-role="head-card-label">h0</b></div>` +
+                  `</div>` +
+                  `<div class="arch-linears">` +
+                    `<span data-node="q-linear">Linear</span>` +
+                    `<span data-node="k-linear">Linear</span>` +
+                    `<span data-node="v-linear">Linear</span>` +
+                  `</div>` +
+                  `<div class="arch-qkv-labels" aria-hidden="true"><b>Q</b><b>K</b><b>V</b></div>` +
+                  `<div class="sdpa-detail" data-node="sdpa">` +
+                    `<div class="sdpa-title">Scaled Dot-Product Attention</div>` +
+                    `<div class="sdpa-op" data-op="out-matmul">MatMul · αV</div>` +
+                    `<div class="sdpa-op" data-op="softmax">Softmax</div>` +
+                    `<div class="sdpa-op" data-op="mask">Mask</div>` +
+                    `<div class="sdpa-op" data-op="scale">Scale / √d<sub>k</sub></div>` +
+                    `<div class="sdpa-op" data-op="qk">MatMul · QK<sup>T</sup></div>` +
+                    `<div class="sdpa-inputs" aria-hidden="true"><span>Q</span><span>K</span><span>V</span></div>` +
+                  `</div>` +
+                  `<div class="arch-cache-note" data-node="cache">cached K/V rows</div>` +
+                `</div>` +
+              `</div>`;
+            let layers = "";
+            for (let i = N - 1; i >= 0; i--) {
+              layers +=
+                `<div class="arch-layer-block" data-blk="${i}" style="--h:${this.hue(i)}">` +
+                  `<button type="button" class="arch-layer-summary" data-blk="${i}" aria-expanded="false">` +
+                    `<span class="arch-layer-main">` +
+                      `<span class="arch-layer-dot" aria-hidden="true"></span>` +
+                      `<span class="arch-layer-name">Decoder block ${i}</span>` +
+                    `</span>` +
+                    `<span class="arch-layer-badge">decoder block</span>` +
+                    `<span class="arch-layer-chevron" aria-hidden="true">+</span>` +
+                  `</button>` +
+                  body +
+                `</div>`;
+            }
+
+            const s =
+              `<div class="arch-flow arch-flow-top">Output probabilities</div>` +
+              `<div class="arch-node arch-node-slim" data-node="output-softmax">Softmax</div>` +
+              `<div class="arch-link" aria-hidden="true"></div>` +
+              `<div class="arch-node arch-node-slim" data-node="output-linear">Linear</div>` +
+              `<div class="arch-link" aria-hidden="true"></div>` +
+              `<div class="arch-stack-label">N× decoder blocks</div>` +
+              `<div class="arch-layers-seq" aria-label="Decoder layer selector">${layers}</div>` +
+              `<div class="arch-link" aria-hidden="true"></div>` +
+              `<div class="arch-flow arch-flow-bot">Token + positional embedding</div>`;
+
+            const view = this.$refs.view;
+            view.innerHTML = s;
+            view.querySelectorAll(".arch-layer-summary").forEach((g) => {
+              g.addEventListener("click", () => {
+                const blk = +g.dataset.blk;
+                if (Number.isNaN(blk)) return;
+                const st = Alpine.store("arch");
+                const changed = st.layer !== blk;
+                this.expandedLayer = this.expandedLayer === blk ? null : blk;
+                if (changed) st.set(blk, st.head);
+                else this.update();
+                const sl = document.querySelector("#attn-panel input[type=range]");
+                if (changed && sl) {
+                  sl.value = blk;
+                  sl.dispatchEvent(new Event("change", { bubbles: true }));
+                }
+              });
+            });
+            view.querySelectorAll(".arch-head-chip").forEach((g) => {
+              g.addEventListener("click", () => {
+                const head = +g.dataset.head;
+                if (Number.isNaN(head)) return;
+                const st = Alpine.store("arch");
+                st.set(st.layer, head);
+                const thumb = Array.from(document.querySelectorAll(".thumb")).find(
+                  (b) => b.getAttribute("aria-label") === "Head " + head
+                );
+                if (thumb) thumb.click();
+              });
+            });
+          },
+          update() {
+            const st = Alpine.store("arch"),
+              view = this.$refs.view;
+            if (!view) return;
+            view.dataset.stage = st.stage || "attention";
+            const expanded = this.expandedLayer === st.layer ? st.layer : null;
+            view.querySelectorAll(".arch-layer-block").forEach((g) => {
+              const blk = +g.dataset.blk;
+              const on = blk === st.layer;
+              const open = blk === expanded;
+              g.classList.toggle("active", on);
+              g.classList.toggle("open", open);
+              g.setAttribute("aria-current", on ? "true" : "false");
+              const btn = g.querySelector(".arch-layer-summary");
+              if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+              const badge = g.querySelector(".arch-layer-badge");
+              if (badge) badge.textContent = on ? this.stageName(st.stage) : "decoder block";
+              const chev = g.querySelector(".arch-layer-chevron");
+              if (chev) chev.textContent = open ? "−" : "+";
+              const body = g.querySelector(".arch-layer-body");
+              if (body) body.setAttribute("aria-hidden", open ? "false" : "true");
+            });
+            view.querySelectorAll(".arch-head-chip").forEach((g) => {
+              const on = +g.dataset.head === st.head;
+              g.classList.toggle("active", on);
+              g.setAttribute("aria-current", on ? "true" : "false");
+            });
+
+            const headText = "h" + st.head;
+            view.querySelectorAll('[data-role="head-label"], [data-role="head-card-label"]').forEach((el) => {
+              el.textContent = headText;
+            });
+
+            const byStage = {
+              attention: ["mha", "heads", "head-stack", "sdpa", "qk", "scale", "mask", "softmax"],
+              heads: ["mha", "heads", "head-stack", "concat", "mha-linear-out"],
+              qkv: ["mha", "heads", "head-stack", "q-linear", "k-linear", "v-linear", "sdpa", "qk"],
+              embed: ["mha", "heads", "head-stack", "q-linear", "k-linear", "sdpa", "qk", "scale"],
+              cache: ["mha", "heads", "head-stack", "k-linear", "v-linear", "sdpa", "out-matmul", "cache"],
+            };
+            const active = new Set(byStage[st.stage] || byStage.attention);
+            view.querySelectorAll("[data-node], [data-op]").forEach((el) => {
+              const key = el.dataset.node || el.dataset.op;
+              el.classList.toggle("active", active.has(key));
+            });
+          },
+        };
+      }
+
+      // KV-cache player. The cache rows (token + K/V fingerprint strips) are rendered once in
+      // HTML; this component only walks the precomputed decoding `frames` (one per step) and,
+      // for the current step, exposes which keys are cached, the attention each gets, the
+      // freshly-appended row, and the predicted token. Stepping never rebuilds the DOM — it
+      // rebinds bar widths and row classes — so even a 48-row cache animates cheaply.
+      // Playback interval id, held at module scope (not on the component). htmx replaces the whole
+      // #attn-panel — and the nested #gen-panel — on a layer/head change, tearing out a playing
+      // component before its setInterval is cleared. A module-scoped id lets the fresh component's
+      // init() clear the orphaned interval (there is only ever one kvCache panel live).
+      let kvTimer = null;
+      const kvStop = () => {
+        if (kvTimer) {
+          clearInterval(kvTimer);
+          kvTimer = null;
+        }
+      };
+
+      function kvCache(data) {
+        const blank = {
+          pos: 0, query_tok: "", pred_tok: "", pred_p: 0,
+          weights: [], argmax_key: -1, appended: false, pred_is_eot: false,
+        };
+        return {
+          promptLen: (data && data.promptLen) || 0,
+          frames: (data && data.frames) || [],
+          step: 0,
+          playing: false,
+          speedMs: 850,
+          init() {
+            // Re-init after an htmx swap (layer/head change) starts fresh and kills any timer —
+            // including one orphaned by the swap that tore out the previous component.
+            kvStop();
+            this.playing = false;
+            this.step = 0;
+          },
+          last() {
+            return Math.max(0, this.frames.length - 1);
+          },
+          cur() {
+            return this.frames[this.step] || blank;
+          },
+          // weight the current query assigns to key j, or null if j is not yet a cached key
+          wOf(j) {
+            const w = this.cur().weights;
+            return j >= 0 && j < w.length ? w[j] : null;
+          },
+          barStyle(j) {
+            const w = this.wOf(j);
+            return w == null ? "width:0" : "width:" + (w * 100).toFixed(2) + "%";
+          },
+          weightTxt(j) {
+            const w = this.wOf(j);
+            return w == null ? "" : (w * 100).toFixed(1) + "%";
+          },
+          // class map for cache row j at the current step
+          rowClass(j) {
+            const f = this.cur();
+            const cached = j <= f.pos;
+            return {
+              "kv-pending": !cached, // not yet written to the cache at this step
+              "kv-cached": cached,
+              "kv-query": j === f.pos, // the row reading the cache right now
+              "kv-fresh": j === f.pos && f.appended, // just appended this step
+              "kv-sink": cached && j === f.argmax_key, // the key this query attends to most
+            };
+          },
+          fwd() {
+            if (this.step < this.last()) this.step++;
+            else this.stop();
+          },
+          back() {
+            if (this.step > 0) this.step--;
+          },
+          reset() {
+            this.stop();
+            this.step = 0;
+          },
+          pause() {
+            this.stop();
+          },
+          stop() {
+            this.playing = false;
+            kvStop();
+          },
+          toggle() {
+            if (this.playing) {
+              this.stop();
+              return;
+            }
+            if (this.step >= this.last()) this.step = 0; // replay from the start
+            // Honor prefers-reduced-motion: don't auto-advance; step once so the press still
+            // does something, and let the user drive with the back/forward buttons or scrubber.
+            const reduce =
+              window.matchMedia &&
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            if (reduce) {
+              this.fwd();
+              return;
+            }
+            this.playing = true;
+            kvStop();
+            kvTimer = setInterval(() => {
+              if (this.step >= this.last()) {
+                this.stop();
+                return;
+              }
+              this.step++;
+            }, this.speedMs);
+          },
+        };
+      }
+    </script>
+  </body>
+</html>

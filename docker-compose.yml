@@ -1,0 +1,27 @@
+services:
+  infer:
+    build: ./infer
+    environment:
+      MODEL_NAME: gpt2
+      MAX_TOKENS: "48"
+      HF_HOME: /hf-cache
+    # Persist the HuggingFace cache so weights download once and survive
+    # container recreation (a re-download on every recreate is slow and was
+    # observed to occasionally land corrupt weights -> degenerate logits).
+    volumes:
+      - hf-cache:/hf-cache
+    ports:
+      - "8000:8000"
+
+  server:
+    build: ./server
+    environment:
+      INFER_URL: http://infer:8000
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      - infer
+
+volumes:
+  hf-cache:
