@@ -201,6 +201,37 @@ type Generation struct {
 	StoppedOnEot bool          `json:"stopped_on_eos"` // greedy decoding hit ⟨eot⟩ before the requested step count
 }
 
+// LensLayer is one stage of the logit-lens trajectory: the residual stream after one decoder
+// block (or the embedding, Block = -1), read through ln_f + the tied unembedding. PredTok is the
+// lens's own top-1 at this stage; FinalP/FinalRank track the model's eventual top-1 token here
+// (how strongly the answer is already present); IsFinal marks where the lens locked onto it.
+type LensLayer struct {
+	Block     int     `json:"block"` // decoder block index; -1 = embedding stage
+	Label     string  `json:"label"` // "emb" or "0".."n-1"
+	IsEmbed   bool    `json:"is_embed"`
+	PredTok   string  `json:"pred_tok"`
+	PredID    int     `json:"pred_id"`
+	PredP     float64 `json:"pred_p"`
+	FinalP    float64 `json:"final_p"`
+	FinalRank int     `json:"final_rank"`
+	IsFinal   bool    `json:"is_final"`
+}
+
+// LogitLens is the /lens view-model: for one query position, the prediction read off the residual
+// stream after every decoder block. Layer/head-independent (it is the whole residual stream), so
+// it is cached by (text, query) and the layer/head pickers never re-run it.
+type LogitLens struct {
+	Query     int         `json:"query"`
+	QueryTok  string      `json:"query_tok"`
+	Tokens    []string    `json:"tokens"`
+	NLayers   int         `json:"n_layers"`
+	FinalTok  string      `json:"final_tok"`
+	FinalID   int         `json:"final_id"`
+	FinalP    float64     `json:"final_p"`
+	Layers    []LensLayer `json:"layers"`
+	Truncated bool        `json:"truncated"`
+}
+
 // Client talks to the inference service and caches deterministic results.
 type Client struct {
 	base  string
@@ -211,6 +242,7 @@ type Client struct {
 	qkv   map[string]*QKVMechanics
 	embed map[string]*EmbedProjection
 	gen   map[string]*Generation
+	lens  map[string]*LogitLens
 }
 
 // New returns a client pointed at the inference service base URL (e.g. http://localhost:8000).
@@ -223,6 +255,7 @@ func New(base string) *Client {
 		qkv:   make(map[string]*QKVMechanics),
 		embed: make(map[string]*EmbedProjection),
 		gen:   make(map[string]*Generation),
+		lens:  make(map[string]*LogitLens),
 	}
 }
 
@@ -346,6 +379,28 @@ func (c *Client) Generate(text string, layer, head int) (*Generation, error) {
 	c.gen[key] = &g
 	c.mu.Unlock()
 	return &g, nil
+}
+
+// Lens fetches (or returns cached) the logit-lens trajectory for one query position. It is
+// layer/head-independent, so the cache key is just (query, text) and switching layer/head reuses it.
+func (c *Client) Lens(text string, query int) (*LogitLens, error) {
+	key := fmt.Sprintf("%d\x00%s", query, text)
+	c.mu.Lock()
+	if l, ok := c.lens[key]; ok {
+		c.mu.Unlock()
+		return l, nil
+	}
+	c.mu.Unlock()
+
+	var l LogitLens
+	if err := c.post("/lens", map[string]any{"text": text, "query": query}, &l); err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	c.lens[key] = &l
+	c.mu.Unlock()
+	return &l, nil
 }
 
 func (c *Client) post(path string, body, out any) error {

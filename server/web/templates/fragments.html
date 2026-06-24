@@ -153,6 +153,15 @@
     <div class="muted gen-loading">loading KV-cache animation…</div>
   </div>
 
+  <!-- Logit lens: project the residual stream after every block through ln_f + the unembedding to
+       watch the prediction form across depth. Layer/head-independent (it's the residual stream), so
+       it threads only the selected query; reserved height (constant in n_layers) is set in CSS. -->
+  <div id="lens-panel" class="arch-stage" data-arch-stage="lens" style="min-height:{{.LensMinH}}px"
+       hx-post="/lens" hx-trigger="load" hx-target="#lens-panel"
+       hx-include="#attn-meta" hx-vals='{"query":{{.Query}}}'>
+    <div class="muted lens-loading">loading logit lens…</div>
+  </div>
+
   {{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
 </section>
 {{end}}{{end}}
@@ -392,6 +401,76 @@
     <span class="ek q"></span>selected query ·
     future keys are muted
   </p>
+</section>
+{{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
+{{end}}{{end}}
+{{end}}
+
+{{define "lens"}}
+{{if .Error}}<div class="error">{{.Error}}</div>{{else}}{{with .V}}{{$v := .}}
+<section class="mechanism lens">
+  <div class="qkv-head">
+    <h3>
+      Logit lens
+      <small>· prediction after each decoder block · query {{.Query}} “{{.QueryTok}}”</small>
+    </h3>
+    <p class="meta">
+      residual stream → ln_f → unembedding · {{.NLayers}} blocks ·
+      eventual answer <b class="lens-final">{{.FinalTok}}</b> ({{pct .FinalP}})
+    </p>
+  </div>
+
+  {{if .Empty}}
+  <p class="embed-note">No tokens to analyze — type a prompt and run Analyze.</p>
+  {{else}}
+  <div class="query-pick" aria-label="Query token">
+    {{range $i, $tok := .Tokens}}
+    <button type="button" class="qtoken {{if eq $i $v.Query}}sel{{end}}"
+            aria-pressed="{{if eq $i $v.Query}}true{{else}}false{{end}}" data-query="{{$i}}"
+            hx-post="/lens" hx-target="#lens-panel" hx-include="#attn-meta"
+            hx-vals='{"query":{{$i}}}'>
+      <span>q{{$i}}</span><b>{{$tok}}</b>
+    </button>
+    {{end}}
+  </div>
+
+  <div class="lens-grid">
+    <div class="lens-colhdr" aria-hidden="true">
+      <span>block</span>
+      <span>lens prediction (top-1)</span>
+      <span>“{{.FinalTok}}” — the eventual answer</span>
+    </div>
+    {{range .Rows}}
+    <div class="lens-row{{if .IsFinal}} lens-locked{{end}}{{if .IsEmbed}} lens-embed{{end}}">
+      <span class="lens-blk">{{.Label}}</span>
+      <span class="lens-pred">
+        <b class="lens-tok">{{.PredTok}}</b>
+        <span class="lens-track"><span class="lens-bar pred" style="width:{{pct .PredP}}"></span></span>
+        <span class="lens-p">{{pct .PredP}}</span>
+      </span>
+      <span class="lens-final-cell">
+        <span class="lens-rank{{if .IsFinal}} top{{end}}">rank {{.FinalRank}}</span>
+        <span class="lens-track"><span class="lens-bar final" style="width:{{pct .FinalP}}"></span></span>
+        <span class="lens-p">{{pct .FinalP}}</span>
+      </span>
+    </div>
+    {{end}}
+  </div>
+
+  <p class="lens-legend">
+    <span class="ll pred"></span>lens top-1 probability ·
+    <span class="ll final"></span>eventual answer’s probability ·
+    <span class="ll lock"></span>lens locked onto the answer
+  </p>
+  <p class="cap">
+    After each decoder block the residual stream at the query position is projected through the
+    model’s final LayerNorm and unembedding — the same readout that produces the real output — to
+    show what the model would predict if it stopped there. The <strong>left</strong> column is the
+    lens’s own evolving top-1; the <strong>right</strong> column tracks the rank and probability of
+    the <em>eventual</em> answer “{{.FinalTok}}” as depth resolves it.
+    {{if .LockEarly}} It first reaches rank&nbsp;1 at {{if .LockIsEmbed}}<strong>the embedding</strong> (before any block){{else}}<strong>block {{.LockLabel}}</strong>{{end}}, ahead of the output stage.{{else}} It only reaches rank&nbsp;1 at the output stage.{{end}}
+  </p>
+  {{end}}
 </section>
 {{if .Truncated}}<p class="warn">Input truncated to the token cap.</p>{{end}}
 {{end}}{{end}}

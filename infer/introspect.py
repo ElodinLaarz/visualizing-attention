@@ -648,3 +648,100 @@ def generate(text: str, layer: int, head: int, steps: int | None = None) -> dict
         "capped": capped,
         "stopped_on_eos": stopped_on_eos,
     }
+
+
+@torch.no_grad()
+def logit_lens(text: str, query: int) -> dict[str, Any]:
+    """Logit-lens trajectory: read the residual stream after every decoder block at one position.
+
+    The teaching claim is that a prediction does not appear at the end — it forms gradually with
+    depth. We make that visible. After each block the residual stream is projected through the SAME
+    final LayerNorm + unembedding the model uses for its real output (GPT-2 ties the unembedding to
+    the token embedding — see test_lm_head_is_tied_for_predictions), giving the distribution the
+    model *would* emit if it stopped there. For one query position we return, per stage (the
+    embedding, then each block's output): the lens's own top-1 token (the evolving guess) and the
+    probability + vocabulary rank the model's *eventual* top-1 token already holds (how the answer
+    locks in).
+
+    Layer/head-independent — this is the whole residual stream, not one head — so the Go BFF caches
+    it by (text, query) and stepping layer/head never re-runs it.
+    """
+    ids, truncated = _encode(text)
+    _, model = load()
+    n_layers = model.config.n_layer
+
+    n = int(ids.shape[0])
+    if n == 0:
+        # GPT-2 prepends no BOS, so "" encodes to zero tokens: no query position exists. Return a
+        # well-formed empty view instead of indexing into nothing (mirrors generate()).
+        return {
+            "query": -1,
+            "query_tok": "",
+            "tokens": [],
+            "n_layers": n_layers,
+            "final_tok": "",
+            "final_id": -1,
+            "final_p": 0.0,
+            "layers": [],
+            "truncated": truncated,
+        }
+
+    if query < 0:
+        query = n - 1
+    else:
+        query = max(0, min(query, n - 1))
+
+    with _model_lock:
+        out = model(ids.unsqueeze(0), output_hidden_states=True)
+
+    # hidden_states: (n_layers + 1) tensors of shape [1, n, d_model]. Index 0 is the token +
+    # positional embedding; index i (1..n_layers) is the output of block i-1. The model passes ONLY
+    # the last one through ln_f before unembedding, so it arrives already normed — verified:
+    # lm_head(hidden_states[-1]) reproduces out.logits, while re-norming it double-applies ln_f and
+    # diverges by ~100 in logit space. So apply ln_f to every earlier stage and leave the last as
+    # is; the result is the uniform sequence ln_f(embeddings), ln_f(block0_out), …, ln_f(last_out).
+    hs = out.hidden_states
+    stream = torch.stack([h[0, query] for h in hs])  # (n_layers+1, d_model)
+    normed = torch.cat([model.transformer.ln_f(stream[:-1]), stream[-1:]], dim=0)
+    stage_logits = model.lm_head(normed)  # (n_layers + 1, vocab)
+
+    # The "eventual" answer is the output stage's own top-1, so it reconciles with /forward's
+    # next-token top-1 and the last row is locked-in (rank 1) by construction — no cross-tensor
+    # float tie can flip it.
+    final_id = int(stage_logits[-1].argmax())
+    final_tok = _decode_each([final_id])[0]
+
+    layers: list[dict[str, Any]] = []
+    for s in range(stage_logits.shape[0]):
+        row = stage_logits[s]
+        probs = torch.softmax(row, dim=-1)
+        pred_id = int(row.argmax())
+        # Rank of the eventual answer at this stage (1 = top): how many tokens still beat it, + 1.
+        final_rank = int((row > row[final_id]).sum()) + 1
+        is_embed = s == 0
+        layers.append(
+            {
+                "block": -1 if is_embed else s - 1,
+                "label": "emb" if is_embed else str(s - 1),
+                "is_embed": is_embed,
+                "pred_tok": _decode_each([pred_id])[0],
+                "pred_id": pred_id,
+                "pred_p": _round(probs[pred_id]),
+                "final_p": _round(probs[final_id]),
+                "final_rank": final_rank,
+                "is_final": pred_id == final_id,
+            }
+        )
+
+    tokens = _decode_each(ids.tolist())
+    return {
+        "query": query,
+        "query_tok": tokens[query],
+        "tokens": tokens,
+        "n_layers": n_layers,
+        "final_tok": final_tok,
+        "final_id": final_id,
+        "final_p": layers[-1]["pred_p"],  # output stage: pred == final, so this is its locked-in p
+        "layers": layers,
+        "truncated": truncated,
+    }

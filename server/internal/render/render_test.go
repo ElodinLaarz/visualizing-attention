@@ -330,6 +330,130 @@ func TestGenVisualizesWhitespaceTokens(t *testing.T) {
 	}
 }
 
+// TestLensFragmentExecutes renders the logit-lens fragment end to end: the per-block trajectory
+// table, both probability bars, the lock-in highlight, and the query picker. Also checks that
+// BuildLensView reports the earliest stage where the lens locks onto the eventual answer.
+func TestLensFragmentExecutes(t *testing.T) {
+	views, err := New("../../web/templates")
+	if err != nil {
+		t.Fatalf("parse templates: %v", err)
+	}
+	l := &infer.LogitLens{
+		Query: 2, QueryTok: " sat", NLayers: 2,
+		FinalTok: " mat", FinalID: 6772, FinalP: 0.42,
+		Tokens: []string{"The", " cat", " sat"},
+		Layers: []infer.LensLayer{
+			{Block: -1, Label: "emb", IsEmbed: true, PredTok: " the", PredID: 10, PredP: 0.3, FinalP: 0.0001, FinalRank: 900, IsFinal: false},
+			{Block: 0, Label: "0", PredTok: " mat", PredID: 6772, PredP: 0.5, FinalP: 0.5, FinalRank: 1, IsFinal: true},
+			{Block: 1, Label: "1", PredTok: " mat", PredID: 6772, PredP: 0.42, FinalP: 0.42, FinalRank: 1, IsFinal: true},
+		},
+	}
+	v := BuildLensView(l)
+	if len(v.Rows) != 3 {
+		t.Fatalf("Rows = %d, want 3", len(v.Rows))
+	}
+	if v.LockLabel != "0" || !v.LockEarly {
+		t.Fatalf("lock = (%q, %v), want (\"0\", true) — first IsFinal stage is block 0", v.LockLabel, v.LockEarly)
+	}
+
+	var b bytes.Buffer
+	if err := views.tpl.ExecuteTemplate(&b, "lens", map[string]any{"V": v}); err != nil {
+		t.Fatalf("execute lens: %v", err)
+	}
+	out := b.String()
+	for _, want := range []string{"Logit lens", "lens-grid", "lens-row", "lens-locked", "rank 1", "rank 900", " mat", "block 0"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("lens output missing %q", want)
+		}
+	}
+}
+
+// TestLensWhitespaceEmptyAndLateLock covers three edges: whitespace prediction tokens become
+// literal \n / \t, an empty prompt renders the no-tokens note (not a panic), and a lens that only
+// resolves at the output stage reports LockEarly=false and the matching caption.
+func TestLensWhitespaceEmptyAndLateLock(t *testing.T) {
+	views, err := New("../../web/templates")
+	if err != nil {
+		t.Fatalf("parse templates: %v", err)
+	}
+
+	// whitespace + late lock (only the output stage is the final answer)
+	l := &infer.LogitLens{
+		Query: 1, QueryTok: "A", NLayers: 1,
+		FinalTok: "\n", FinalID: 198, FinalP: 0.5,
+		Tokens: []string{"A", "B"},
+		Layers: []infer.LensLayer{
+			{Block: -1, Label: "emb", IsEmbed: true, PredTok: "\t", PredP: 0.2, FinalP: 0.01, FinalRank: 40, IsFinal: false},
+			{Block: 0, Label: "0", PredTok: "\n", PredP: 0.5, FinalP: 0.5, FinalRank: 1, IsFinal: true},
+		},
+	}
+	v := BuildLensView(l)
+	if v.Rows[0].PredTok != `\t` || v.Rows[1].PredTok != `\n` {
+		t.Fatalf("whitespace pred toks not visualized: %q, %q", v.Rows[0].PredTok, v.Rows[1].PredTok)
+	}
+	if v.FinalTok != `\n` {
+		t.Fatalf("FinalTok = %q, want literal \\n", v.FinalTok)
+	}
+	if v.LockEarly {
+		t.Fatalf("LockEarly = true, want false — the answer only resolves at the output stage")
+	}
+	var b bytes.Buffer
+	if err := views.tpl.ExecuteTemplate(&b, "lens", map[string]any{"V": v}); err != nil {
+		t.Fatalf("execute lens (whitespace): %v", err)
+	}
+	if out := b.String(); !strings.Contains(out, "only reaches rank") {
+		t.Fatalf("late-lock caption missing")
+	}
+
+	// empty prompt: no layers -> the no-tokens note, no panic
+	empty := BuildLensView(&infer.LogitLens{Query: -1, NLayers: 12, Layers: nil})
+	if !empty.Empty {
+		t.Fatalf("Empty = false, want true for a lens with no layers")
+	}
+	var eb bytes.Buffer
+	if err := views.tpl.ExecuteTemplate(&eb, "lens", map[string]any{"V": empty}); err != nil {
+		t.Fatalf("execute lens (empty): %v", err)
+	}
+	if out := eb.String(); !strings.Contains(out, "No tokens") {
+		t.Fatalf("empty lens missing no-tokens note")
+	}
+}
+
+// TestLensEmbeddingLockCaption guards the edge where the embedding baseline (not a decoder block)
+// is the earliest stage that locks onto the eventual answer: the caption must call it "the
+// embedding", never "block emb".
+func TestLensEmbeddingLockCaption(t *testing.T) {
+	views, err := New("../../web/templates")
+	if err != nil {
+		t.Fatalf("parse templates: %v", err)
+	}
+	// Contrived: the embedding already tops out on the eventual answer (Block -1, IsEmbed).
+	l := &infer.LogitLens{
+		Query: 0, QueryTok: "Hi", NLayers: 1,
+		FinalTok: " there", FinalID: 612, FinalP: 0.9,
+		Tokens: []string{"Hi"},
+		Layers: []infer.LensLayer{
+			{Block: -1, Label: "emb", IsEmbed: true, PredTok: " there", PredP: 0.4, FinalP: 0.4, FinalRank: 1, IsFinal: true},
+			{Block: 0, Label: "0", PredTok: " there", PredP: 0.9, FinalP: 0.9, FinalRank: 1, IsFinal: true},
+		},
+	}
+	v := BuildLensView(l)
+	if !v.LockIsEmbed || v.LockLabel != "emb" || !v.LockEarly {
+		t.Fatalf("emb-lock flags: LockIsEmbed=%v LockLabel=%q LockEarly=%v", v.LockIsEmbed, v.LockLabel, v.LockEarly)
+	}
+	var b bytes.Buffer
+	if err := views.tpl.ExecuteTemplate(&b, "lens", map[string]any{"V": v}); err != nil {
+		t.Fatalf("execute lens (emb-lock): %v", err)
+	}
+	out := b.String()
+	if !strings.Contains(out, "the embedding") {
+		t.Fatalf("emb-lock caption should name \"the embedding\"")
+	}
+	if strings.Contains(out, "block emb") {
+		t.Fatalf("caption wrongly called the embedding a block")
+	}
+}
+
 // TestHeadClampedWhenOutOfRange guards the head-picker bounds.
 func TestHeadClampedWhenOutOfRange(t *testing.T) {
 	attn := [][][]float64{{{1}}}
