@@ -45,6 +45,7 @@ func main() {
 	r.Post("/qkv", qkvView(client, views))
 	r.Post("/embed", embedView(client, views))
 	r.Post("/generate", genView(client, views))
+	r.Post("/lens", lensView(client, views))
 	r.Handle("/static/*", http.StripPrefix("/static/", noCache(http.FileServer(http.Dir("web/static")))))
 
 	log.Printf("attn-viz BFF listening on :%s (inference at %s)", port, inferURL)
@@ -153,6 +154,27 @@ func genView(client *infer.Client, views *render.Views) http.HandlerFunc {
 			return
 		}
 		views.Fragment(w, "gen", map[string]any{"V": render.BuildGenView(g)})
+	}
+}
+
+// lensView handles the logit-lens panel: for the selected query token, render the prediction read
+// off the residual stream after every decoder block. Layer/head-independent, so it takes only the
+// query; the inference service caches it by (text, query) and stepping layer/head reuses it.
+func lensView(client *infer.Client, views *render.Views) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		text := r.FormValue("text")
+		if text == "" {
+			views.Fragment(w, "lens", map[string]any{"Error": "No text to analyze."})
+			return
+		}
+		query := atoiOr(r.FormValue("query"), -1)
+
+		l, err := client.Lens(text, query)
+		if err != nil {
+			views.Fragment(w, "lens", map[string]any{"Error": err.Error()})
+			return
+		}
+		views.Fragment(w, "lens", map[string]any{"V": render.BuildLensView(l)})
 	}
 }
 

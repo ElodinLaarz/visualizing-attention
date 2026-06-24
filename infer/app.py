@@ -43,6 +43,11 @@ class GenerateIn(BaseModel):
     steps: int | None = None
 
 
+class LensIn(BaseModel):
+    text: str
+    query: int = -1
+
+
 @app.get("/healthz")
 def healthz() -> dict[str, object]:
     return {"ok": True, "model": introspect.MODEL_NAME, "max_tokens": introspect.MAX_TOKENS}
@@ -71,3 +76,8 @@ def embed(inp: EmbedIn) -> dict[str, object]:
 @app.post("/generate")
 def generate(inp: GenerateIn) -> dict[str, object]:
     return introspect.generate(inp.text, inp.layer, inp.head, inp.steps)
+
+
+@app.post("/lens")
+def lens(inp: LensIn) -> dict[str, object]:
+    return introspect.logit_lens(inp.text, inp.query)

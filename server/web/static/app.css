@@ -1822,6 +1822,201 @@ h3 {
   }
 }
 
+/* ============================================================================
+   Logit-lens panel: the prediction read off the residual stream after every
+   decoder block. A static table — no SVG, nothing animates. Two probability
+   bars per row: the lens's own top-1 (violet) and the eventual answer (gold).
+   Row count is n_layers + 1, so the reserved height (set inline from NLayers in attn.go's
+   LensMinH, like QkvMinH/GenMinH) is constant in token count but scales with model depth.
+   Reuses .mechanism / .qkv-head / .query-pick / .qtoken.
+   ========================================================================== */
+#lens-panel {
+  display: flow-root;
+}
+
+.lens-loading {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--mut);
+}
+
+.lens-final {
+  color: var(--pred);
+  font-family: ui-monospace, monospace;
+  white-space: pre;
+}
+
+.lens-grid {
+  margin-top: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.lens-colhdr,
+.lens-row {
+  display: grid;
+  grid-template-columns: minmax(46px, 0.5fr) minmax(170px, 1.4fr) minmax(170px, 1.4fr);
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+}
+
+.lens-colhdr {
+  font: 10.5px ui-monospace, monospace;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--mut);
+  background: #141824;
+  border-bottom: 1px solid var(--line);
+}
+
+.lens-row {
+  border-bottom: 1px solid var(--line-soft);
+  min-height: 30px;
+  transition: background 0.18s var(--ease);
+}
+
+.lens-row:last-child {
+  border-bottom: 0;
+}
+
+.lens-row:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* the embedding baseline (before any block) reads dimmer — nothing has happened yet */
+.lens-row.lens-embed .lens-blk,
+.lens-row.lens-embed .lens-tok {
+  color: var(--mut);
+}
+
+/* stages where the lens top-1 IS the eventual answer: gold-tinted, the "lock-in" */
+.lens-row.lens-locked {
+  background: rgba(230, 180, 80, 0.08);
+}
+
+.lens-row.lens-locked:hover {
+  background: rgba(230, 180, 80, 0.13);
+}
+
+.lens-blk {
+  font: 11px ui-monospace, monospace;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.lens-pred,
+.lens-final-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lens-tok {
+  flex: 0 0 auto;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font: 12px ui-monospace, monospace;
+  color: var(--fg);
+}
+
+.lens-rank {
+  flex: 0 0 auto;
+  min-width: 58px;
+  font: 11px ui-monospace, monospace;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.lens-rank.top {
+  color: var(--pred);
+  font-weight: 600;
+}
+
+.lens-track {
+  flex: 1;
+  height: 9px;
+  min-width: 24px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.lens-bar {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 5px;
+}
+
+.lens-bar.pred {
+  background: linear-gradient(90deg, var(--acc), var(--acc-2));
+}
+
+.lens-bar.final {
+  background: linear-gradient(90deg, var(--pred), #f2c879);
+}
+
+.lens-p {
+  flex: 0 0 auto;
+  min-width: 44px;
+  text-align: right;
+  font: 11px ui-monospace, monospace;
+  color: var(--mut);
+  font-variant-numeric: tabular-nums;
+}
+
+.lens-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 12px 0 0;
+  font-size: 11.5px;
+  color: var(--mut);
+}
+
+.lens-legend .ll {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 3px;
+  vertical-align: -1px;
+  border-radius: 3px;
+}
+
+.lens-legend .ll.pred {
+  background: linear-gradient(90deg, var(--acc), var(--acc-2));
+}
+
+.lens-legend .ll.final {
+  background: linear-gradient(90deg, var(--pred), #f2c879);
+}
+
+.lens-legend .ll.lock {
+  background: rgba(230, 180, 80, 0.25);
+  border: 1px solid var(--pred);
+}
+
+@media (max-width: 620px) {
+  .lens-colhdr,
+  .lens-row {
+    grid-template-columns: minmax(38px, 0.5fr) 1.4fr 1.4fr;
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  .lens-tok {
+    max-width: 60px;
+  }
+}
+
 /* --- hover tooltip --- */
 .tip {
   position: fixed;

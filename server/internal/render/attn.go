@@ -106,6 +106,7 @@ type AttnView struct {
 	ArcVBW, ArcVBH           float64 // arc viewBox (wider/taller than ArcW/H for rotated labels + ⟨?⟩)
 	QkvMinH                  int     // reserved px height for the lazy-loaded Q/K/V panel (anti-jump)
 	GenMinH                  int     // reserved px height for the lazy-loaded KV-cache panel (anti-jump)
+	LensMinH                 int     // reserved px height for the lazy-loaded logit-lens panel (anti-jump)
 	Truncated                bool
 }
 
@@ -165,6 +166,12 @@ func BuildAttnView(text string, tokens []string, attn [][][]float64, layer, head
 		rows = 48
 	}
 	v.GenMinH = 360 + 34*rows
+	// Logit-lens panel: header/picker/readout/legend/caption (~360px constant) plus one ~31px row
+	// per stage — the embedding baseline + each decoder block = nLayers+1. Unlike the other panels
+	// this is independent of token count, but it scales with model DEPTH, so compute it from
+	// nLayers instead of hardcoding a gpt2-sized constant in CSS (keeps it jump-free for a deeper
+	// MODEL_NAME). Calibrated against the rendered panel (~760px at gpt2's 12 layers).
+	v.LensMinH = 360 + 31*(nLayers+1)
 	if n == 0 || len(attn) == 0 {
 		return v
 	}

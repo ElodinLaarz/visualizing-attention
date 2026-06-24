@@ -193,7 +193,8 @@
           let el = null;
           if (t.id === "attn-panel")
             el = t.querySelector(".thumb.sel") || t.querySelector("input[type=range]");
-          else if (t.id === "qkv-panel") el = t.querySelector(".qtoken.sel");
+          else if (t.id === "qkv-panel" || t.id === "embed-panel" || t.id === "lens-panel")
+            el = t.querySelector(".qtoken.sel");
           if (el) el.focus({ preventScroll: true });
         });
       })();
@@ -303,7 +304,7 @@
       // panel: matrix/head picker/QKV map/KV cache each has a data-arch-stage
       // marker. Pick the marked section nearest the reading line in the viewport.
       (function () {
-        const valid = new Set(["attention", "heads", "qkv", "embed", "cache"]);
+        const valid = new Set(["attention", "heads", "qkv", "embed", "cache", "lens"]);
         let raf = 0;
 
         function detect() {
@@ -355,6 +356,7 @@
         qkv: "Q/K/V matmul",
         embed: "Q/K geometry",
         cache: "KV cache",
+        lens: "logit lens",
       };
 
       // "You are here" rail: a compact stack of decoder blocks. A layer stays
@@ -527,6 +529,9 @@
               qkv: ["mha", "heads", "head-stack", "q-linear", "k-linear", "v-linear", "sdpa", "qk"],
               embed: ["mha", "heads", "head-stack", "q-linear", "k-linear", "sdpa", "qk", "scale"],
               cache: ["mha", "heads", "head-stack", "k-linear", "v-linear", "sdpa", "out-matmul", "cache"],
+              // logit lens reads the residual stream through the final unembedding, not a single
+              // head — so light up the top-level output Linear + Softmax (the readout), not SDPA.
+              lens: ["output-linear", "output-softmax"],
             };
             const active = new Set(byStage[st.stage] || byStage.attention);
             view.querySelectorAll("[data-node], [data-op]").forEach((el) => {
